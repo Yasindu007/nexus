@@ -584,3 +584,61 @@ this platform's principles argue against.
   against a running Operation — not bespoke mechanisms per Action type.
 
 ---
+
+## D-022 — Infrastructure Provisioning (resolves OQ-016)
+**Status:** Accepted
+
+**Decision:** NEXUS provisions underlying compute infrastructure —
+Kubernetes clusters and standalone VMs — itself, via a new
+**Infrastructure Provisioning Provider** category (D-013's pattern),
+sitting one layer *below* the existing Deployment Provider Contract.
+`Cluster` and `Virtual Machine` join the Glossary as new Resource kinds.
+"Bring your own cluster" is no longer the only supported mode — when a
+configured Infrastructure Provisioning Provider supports the target
+(a cloud API, Proxmox, or bare-metal bootstrap automation), NEXUS can
+create the substrate itself.
+
+**Rationale:** This is the gap named honestly in `OPEN_QUESTIONS.md`'s
+OQ-016 — Deployment Provider Contract only ever assumed a cluster
+already existed. Without this, NEXUS cannot honestly claim
+Azure-ARM-style parity (provisioning AKS, a VM, or a Resource Group's
+worth of compute) — it could only ever be "deploy onto infrastructure
+you already have," a materially narrower product.
+
+**The layering, stated precisely so this doesn't get conflated with
+what already exists:**
+```
+Infrastructure Provisioning Provider   ← new (this decision)
+  ProvisionCluster() / ProvisionVirtualMachine()
+        ↓ produces
+   Cluster / VirtualMachine (new Resource kinds)
+        ↓ becomes the target for
+Deployment Provider (D-004, unchanged)
+  Deploy() / Scale() / Observe()
+```
+
+**Implications:**
+- `Cluster` and `Virtual Machine` are new Resource kinds (Glossary,
+  Core Resource Model Section 3).
+- A new bounded context/service, **Infrastructure Provisioning**, owns
+  them — a Supporting subdomain (DDD Section 2's classification
+  reasoning: necessary and NEXUS-shaped, but provisioning compute isn't
+  itself the differentiator; what NEXUS does with it is).
+- **`DEPLOYMENT_PROVIDER_CONTRACT.md` is explicitly NOT reopened by
+  this decision.** It remains frozen exactly as it was — a `Cluster`
+  this new layer provisions simply becomes the `target` a Deployment
+  Provider already knows how to operate against. The two layers compose;
+  they do not merge. This is deliberate: the earlier freeze condition
+  ("only reopen if a second Provider reveals a flaw, or Deployment
+  Engine cannot express something") was never triggered — this is a new
+  layer beneath it, not a flaw in it.
+- Placement Policy (D-015) gains a new consideration — whether to
+  provision new compute or reuse existing — but this is a Placement
+  Policy decision, not something the Provisioning Provider itself
+  decides.
+- Provisioning credentials (cloud API keys, Proxmox credentials) are
+  managed through Configuration & Secrets Service like any other
+  credential (D-007, D-020) — the provisioning layer never hardcodes or
+  specially handles them.
+
+---

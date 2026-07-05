@@ -44,6 +44,7 @@ Each business subdomain is classified as:
 | Tenancy (Organization, Team, Project, Environment) | **Supporting** | Necessary and NEXUS-shaped (D-016), but multi-tenancy itself isn't the differentiator — what you can *do* inside a tenant is. |
 | Identity | **Supporting** | Necessary; WSO2 IS as default (D-017) is itself an acknowledgment this is a solved-problem space NEXUS configures rather than innovates on. |
 | Incidents | **Supporting** | Necessary for operability; the correlation logic is NEXUS-specific but not why anyone chooses NEXUS. |
+| Infrastructure Provisioning | **Supporting** | Necessary once NEXUS provisions its own compute (D-022), and NEXUS-shaped in *how* it does so — but provisioning a VM or cluster isn't itself the differentiator; what NEXUS does with the compute once it exists is. |
 | Resource Manager | **Generic** | A generic desired-state reconciliation engine (D-009) — the pattern is well-understood (this is what Kubernetes controllers, Terraform, and Crossplane all are); NEXUS's version is scoped to its own Resource envelope but isn't inventing the pattern. |
 | Action API / Policy / Audit | **Generic** | A command-routing-plus-RBAC layer; the pattern (API gateway + policy engine) is well-understood, even though *what* it routes to is NEXUS-specific. |
 | Resource Graph | **Generic** | Graph-of-relationships is a solved problem (this is what ARM, Backstage's Catalog, and any graph database already do). |
@@ -151,6 +152,21 @@ infrastructure instead.
   `status`, logs, events) belongs to other contexts and is read via
   Queries (Blueprint's communication rules), never held or duplicated
   inside the AI context.
+
+### 3.8 Infrastructure Provisioning
+- **Aggregates:** `Cluster`, `Virtual Machine` — each its own aggregate
+  root (D-022).
+- **Invariants:** provisioning credentials never appear in either
+  aggregate's own `spec` (Configuration & Secrets Service owns them,
+  D-007/D-020). A Cluster/VM's `driftStatus` is meaningful — reconciled
+  the same way Application/Database are
+  (`INFRASTRUCTURE_PROVISIONING_PROVIDER_CONTRACT.md`, Section 3).
+- **Relationship to Workloads:** a Cluster this context provisions
+  becomes the target Deployment Engine's Deployment Provider (D-004)
+  subsequently operates against — a reference relationship (Core
+  Resource Model, Section 4), not containment. Workloads doesn't own or
+  provision Clusters; it only targets ones this context already
+  created.
 
 ---
 

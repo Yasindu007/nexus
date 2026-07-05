@@ -526,6 +526,97 @@ policy/permissions adjustable without re-provisioning.
 
 ---
 
+## Cluster
+**What it is:** A provisioned Kubernetes cluster (or other
+container-orchestration substrate) that a Deployment Provider operates
+against once it exists (D-022).
+
+**Why it exists:** Separates "the compute substrate exists" from "an
+Application is deployed onto it" — Cluster is the former, Application
+and Database are the latter.
+
+**Who owns it:** The Infrastructure Provisioning Service; provisioned
+via an Infrastructure Provisioning Provider (a cloud API, Proxmox, or
+bare-metal bootstrap automation).
+
+**What it's NOT:** Not a Deployment Provider itself — a Cluster is a
+Resource *managed by* the provisioning layer; the existing Deployment
+Provider Contract (D-004) then targets it, unchanged. Not an
+Environment — an Environment is a logical Tenancy concept; a Cluster is
+the physical/virtual substrate one or more Environments' workloads may
+run on.
+
+**Relates to:** Referenced by Placement Policy (D-015) as a candidate
+placement target. Environments/Applications are scheduled onto a
+Cluster via the resolved Deployment Provider.
+
+**Lifecycle:** Requested → Provisioning → Active → (Scaled: node
+count)* → (Drifted)? → Deprovisioning → Deleted.
+
+**Canonical Identifier:** `clusterId`
+
+---
+
+## Virtual Machine
+**What it is:** A provisioned standalone VM — not part of a Kubernetes
+cluster — for workloads or infrastructure components needing direct
+VM-level access (D-022).
+
+**Why it exists:** Not every future workload target is a Kubernetes
+cluster (D-004's own future-facing note already anticipated non-K8s
+targets) — a VM is the simplest such target.
+
+**Who owns it:** The Infrastructure Provisioning Service; provisioned
+via the same Infrastructure Provisioning Provider category as Cluster.
+
+**What it's NOT:** Not a Database or Application's runtime — a VM is
+raw compute. What runs on it, if NEXUS manages that directly, is a
+separate future concern (a VM-targeting Deployment Provider, or the
+already-named future Interactive Access Provider,
+`DEPLOYMENT_PROVIDER_CONTRACT.md` Section 8).
+
+**Relates to:** Referenced by Placement Policy, same as Cluster.
+
+**Lifecycle:** Requested → Provisioning → Active → (Resized)* →
+(Drifted)? → Deprovisioning → Deleted.
+
+**Canonical Identifier:** `virtualMachineId`
+
+---
+
+## Alert Rule
+**What it is:** A named threshold condition on a metric or condition
+(e.g. "CPU > 90% for 5 minutes") that, when triggered, signals
+Incident Engine to open an Incident.
+
+**Why it exists:** Observability's own spec named alerting as a
+deferred Future Extension; this is that extension, promoted once a real
+need existed (Observable by Default principle applied to proactive, not
+just reactive, diagnosis).
+
+**Who owns it:** The Observability service; evaluated against telemetry
+it already aggregates.
+
+**What it's NOT:** Not an Incident itself — an Alert Rule firing
+*produces* a signal (`AlertTriggered`) that Incident Engine consumes and
+correlates into an Incident (`INCIDENT_ENGINE.md`, Section 6), the same
+pattern already used for `DeploymentFailed`. The rule and the resulting
+ticket are different Resources with different owners.
+
+**Relates to:** Scoped to a Resource or Resource kind. Firing produces
+an `AlertTriggered` event consumed by Incident Engine — and, for
+`Critical`-severity rules specifically, also consumed directly by the
+Notification Service in parallel, bypassing correlation delay for
+instant paging (`OBSERVABILITY.md`, Section 10; Platform Blueprint's
+Notification Service entry).
+
+**Lifecycle:** Created → Enabled/Disabled → (Firing | Not Firing, an
+observed state, not a phase transition) → Deleted.
+
+**Canonical Identifier:** `alertRuleId`
+
+---
+
 ## Certificate
 **What it is:** A TLS certificate managed by the Configuration & Secrets
 Service (D-020) — a Resource kind in its own right (D-006).
