@@ -642,3 +642,38 @@ Deployment Provider (D-004, unchanged)
   specially handles them.
 
 ---
+
+## D-023 — Deployment Profile & Default Footprint (resolves OQ-015)
+**Status:** Accepted
+
+**Decision:** NEXUS does not define a "Lean" homelab profile. A real
+event broker, a real Identity Provider (WSO2 IS, D-017 unchanged), and a
+real Graph Query Store capability are a fixed cost at any deployment
+size — not a topology that gets swapped out for a lighter-weight variant
+on smaller hardware.
+
+**Rationale:** One code path to build, test, and reconcile is consistent
+with `ARCHITECTURAL_PRINCIPLES.md`'s Composition over Special Cases
+stance. A scaled-down variant would mean forking the capability
+contracts in `SYSTEM_ARCHITECTURE.md` Section 7 into a "full" and a
+"lean" version of each — exactly the kind of special-casing that
+principle rules out. Nothing about running the full stack precludes
+running it on modest hardware; the objection is to a second,
+reduced-capability architecture path, not to small deployments.
+
+**Implications:**
+- D-017 (Identity Provider Strategy) is unchanged — WSO2 IS remains the
+  default, with federation via OIDC/SAML for organizations that bring
+  their own.
+- `SYSTEM_ARCHITECTURE.md` Sections 7.1 (Durable Event Bus) and 7.3
+  (Graph Query Store) need no edit — they already state *required
+  properties*, not a topology exception, so there is nothing to walk
+  back.
+- No new Glossary term.
+- This does not preclude running the full stack on modest/homelab
+  hardware later (a deployment-size question); it precludes a
+  materially reduced-capability architecture path (an architecture
+  question). Those are different questions, and only the second one is
+  what OQ-015 asked.
+
+---
