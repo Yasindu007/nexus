@@ -27,9 +27,19 @@
 
 ## Open observations
 
-_(none yet — add entries here as implementation proceeds, in the form:
-date, stage from the implementation order, observation, initial guess at
-category)_
+- **2026-07-06** — Step 1 (Resource envelope & persistence). Core Resource
+  Model §2.1's Metadata table has no generic `parentId` field, but §8 wants
+  Resource name uniqueness scoped to the "immediate parent" — which is finer
+  than the one universal tenant field the envelope carries
+  (`organizationId`). Per-kind parent references live inside each kind's own
+  `spec`, which is deferred to Resource Manager (Step 5), so the generic
+  `internal/resource/postgres` Repository built in Step 1 can only enforce
+  the coarser `(organizationId, kind, name)` uniqueness among non-deleted
+  rows as a safe default (see the partial unique index in
+  `db/migrations/0001_create_resources_table.up.sql`). Initial category
+  guess: Implementation detail — likely resolved by Resource Manager (Step 5)
+  layering finer-grained, kind-aware uniqueness on top of this generic
+  floor, not by adding a generic `parentId` field to the base envelope.
 
 ---
 
