@@ -341,14 +341,38 @@ steps** it participates in.
 - **Platform Actions:** None (purely event-driven, no direct invocation).
 - **Publishes:** `NotificationSent`.
 - **Consumes:** `IncidentOpened`, `DeploymentFailed`, `SecretRotated`
-  (configurable per Organization).
+  (configurable per Organization), and `AlertTriggered` — but only where
+  `severity: Critical` — for an instant page that runs in parallel with,
+  not instead of, Incident Engine's normal correlation path
+  (`OBSERVABILITY.md`, Section 10a).
 - **Dependencies:** Capability Registry (for the Notification Provider
   to dispatch through).
 - **Vertical Slice steps:** None — not exercised by the slice.
 
 ---
 
-## 3. The Vertical Slice as acceptance test
+### Infrastructure Provisioning
+- **Responsibility:** Provisions and deprovisions compute substrate
+  (Cluster, Virtual Machine) via the Infrastructure Provisioning
+  Provider Contract (D-022) — the layer below Deployment Provider that
+  actually creates what Deployment Provider then operates against. Full
+  specification in `INFRASTRUCTURE_PROVISIONING.md`.
+- **Owns:** Cluster, Virtual Machine.
+- **Reads:** Placement Policy (to resolve which Provisioning Provider to
+  use).
+- **Platform Actions:** `ProvisionCluster`, `ResizeCluster`,
+  `DeprovisionCluster`, `ProvisionVirtualMachine`,
+  `ResizeVirtualMachine`, `DeprovisionVirtualMachine`.
+- **Publishes:** Automatic `Cluster`/`VirtualMachine` lifecycle events.
+- **Consumes:** Nothing — triggered by direct invocation, not events.
+- **Dependencies:** An Infrastructure Provisioning Provider
+  implementation, Resource Manager, Configuration & Secrets Service
+  (provisioning credentials).
+- **Vertical Slice steps:** None — the original Vertical Slice assumed
+  a pre-existing cluster (its own Section 4 cut list). This service is
+  additive scope beyond that milestone, not a revision of it.
+
+---
 
 | Step | Services participating |
 |---|---|
@@ -365,9 +389,11 @@ steps** it participates in.
 
 Every service in Section 2 either appears in this table or is explicitly
 named as cut for v0.1 (Capability Registry, Marketplace, Incident
-Engine, Notification Service) with a stated reason. No service exists in
-this Blueprint without one or the other — that's deliberate: it's the
-test for whether a service belongs in this document yet at all.
+Engine, Notification Service, **Infrastructure Provisioning** — added
+after the original Vertical Slice was written, D-022) with a stated
+reason. No service exists in this Blueprint without one or the other —
+that's deliberate: it's the test for whether a service belongs in this
+document yet at all.
 
 ## 3.1 Future candidate, deliberately not added: Workflow Engine
 

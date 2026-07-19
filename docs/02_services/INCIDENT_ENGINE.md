@@ -18,7 +18,14 @@ beyond the Incident aggregate itself.
 
 ## 2. Responsibilities
 
-- Own Incident: creation, correlation, lifecycle.
+- Own Incident: creation, correlation, lifecycle. Two equally first-class
+  creation paths, not one primary and one incidental: **system-
+  correlated** (from `DeploymentFailed`, drift signals, etc., Section 6)
+  and **manually-reported** (a human or AI directly invoking
+  `OpenIncident` for something the platform didn't detect on its own —
+  a support request, an internal ops task, anything a team wants
+  tracked). This is what makes Incident Engine function as a general
+  ticketing system, not just an auto-correlation pipeline.
 - Consume failure/drift signals (`DeploymentFailed`, drift-detection
   events) and correlate them into an Incident rather than treating every
   signal as a separate one (Section 11's deduplication requirement).
@@ -42,13 +49,28 @@ beyond the Incident aggregate itself.
 
 ## 4. Owned Resources
 
-`Incident` only (Glossary). `spec`: minimal — target Resource
-reference(s), trigger signal(s). `status`: `phase` uses its own
-vocabulary (`Open → Acknowledged → Investigating → Resolved | Closed`,
-following the same precedent Operation set for kinds whose lifecycle
-doesn't fit the generic default, Core Resource Model Section 2.3),
-`conditions` may include a `RootCauseAvailable` condition once AI
-Platform's analysis completes.
+`Incident` only (Glossary). `spec`: target Resource reference(s),
+trigger signal(s) (system-correlated) *or* a manually-provided
+description (human/AI-reported — see Section 2's note on creation
+paths), plus `priority` (Low/Medium/High/Critical), mutable via the
+generic `UpdateResource` primitive (`RESOURCE_MANAGER.md`, Section 5)
+like any other simple field change — no bespoke Action needed just to
+re-prioritize. `status`: `phase` uses its own vocabulary (`Open →
+Acknowledged → Investigating → Resolved | Closed`, following the same
+precedent Operation set for kinds whose lifecycle doesn't fit the
+generic default, Core Resource Model Section 2.3), `conditions` may
+include a `RootCauseAvailable` condition once AI Platform's analysis
+completes. Also accumulates a `comments` list — each entry attributed to
+a `userId` or `aiAgentId` and timestamped, append-only, never edited or
+deleted (the same history-immutability discipline `OBSERVABILITY.md`
+established for telemetry, applied here to conversation history).
+
+**Deliberately not a new Resource kind:** a Comment doesn't get its own
+Glossary entry or Canonical Identifier — it's composed as part of the
+Incident it belongs to, not an independently-addressable Resource. It
+doesn't need its own RBAC or audit trail beyond the Incident's, so
+giving it one would be exactly the kind of special-casing "Composition
+over Special Cases" argues against.
 
 ## 5. Owned Platform Actions
 
@@ -57,23 +79,25 @@ Platform's analysis completes.
 | `OpenIncident` | Low | No |
 | `AcknowledgeIncident` | Low | No |
 | `ResolveIncident` | Low | No |
+| `AddIncidentComment` | Low | No |
 | `LinkExternalTicket` | Low | No |
 
-`OpenIncident` is invoked by Incident Engine's own correlation logic,
-not typically by a human — but it's still an ordinary Platform Action
-(Section 11's invariant #1), never a bypass of the Action layer just
-because no human clicked anything.
+`OpenIncident` is invoked either by Incident Engine's own correlation
+logic (system-triggered) or directly by a human/AI reporting something
+manually (Section 2) — both are equally ordinary Platform Actions
+(Section 14's invariant #1), never a bypass of the Action layer just
+because no correlation logic was involved.
 
 ## 6. Published / Consumed Events
 
 **Publishes:** `IncidentOpened`, `IncidentAcknowledged`,
-`IncidentResolved` (already named in D-008's original examples).
+`IncidentResolved` (already named in D-008's original examples), plus
+`CommentAdded`.
 
 **Consumes:** `DeploymentFailed` (Deployment Engine), drift-detection
-signals (Resource Manager). Observability's alerting/anomaly detection
-(named as that service's own Future Extension) would be a future
-trigger source here too — not required for the Vertical Slice, which
-only needs `DeploymentFailed` to close its Step 10 loop.
+signals (Resource Manager), and `AlertTriggered` (Observability's Alert
+Rules, now specified rather than a deferred Future Extension) — three
+independent trigger sources correlated into the same Incident model.
 
 ## 7. Public Queries
 
@@ -91,17 +115,28 @@ same storage pattern as Organization/Project/Configuration Pack.
 changes only through its own Actions (Section 5), never through a
 reconciliation loop.
 
-## 10. External ITSM integration, modeled as a Provider
+## 10. ITSM: first-party default, external sync optional
 
-Per D-013's established pattern: ServiceNow, Jira, PagerDuty, Linear, or
-GitHub Issues are each a Capability Provider kind (an "ITSM Provider"),
-registering capabilities like `CreateExternalTicket`,
-`UpdateExternalTicket`, `CloseExternalTicket`. Incident Engine calls
-whichever is configured, exactly the way Deployment Engine calls
-whichever Deployment Provider is resolved — NEXUS owns Incident; it
-never owns ITSM. This is deliberately a thin integration point, not a
-redesign of Incident around any particular external system's data
-model.
+Incident Engine's own Incident (ticket creation, comments, priority,
+assignment via `ownerId`, lifecycle, RBAC-scoped visibility) **is
+itself the default ITSM Provider implementation** — not a gap waiting
+for an external tool. Deploying NEXUS gets you a working, free,
+open-source ticketing system with no external dependency required. This
+is the concrete difference between "NEXUS owns Incident, never ITSM"
+(the original scope boundary) and "NEXUS owns Incident, and that's
+already a complete-enough ticketing experience on its own" — the
+boundary that's actually being preserved is *not* building a full
+enterprise ITSM suite (CMDB, formal change-management approval chains,
+asset management), which stays explicitly out of scope. A ticket
+tracker is not that.
+
+For organizations that already run ServiceNow, Jira, PagerDuty, Linear,
+or GitHub Issues and want to keep using them, the same Capability
+Provider pattern (D-013) applies: each is a pluggable "ITSM Provider,"
+registering `CreateExternalTicket`/`UpdateExternalTicket`/
+`CloseExternalTicket`, invoked via `LinkExternalTicket` when configured.
+This is genuinely optional — the first-party default is a complete
+product without it, not a stopgap.
 
 ## 11. External Dependencies
 
@@ -129,26 +164,30 @@ listed as related.
 
 ## 14. Service Invariants
 
-1. Incident creation is always a Platform Action (Section 5), even when
-   system-triggered — never a direct write bypassing the Action layer.
+1. Incident creation is always a Platform Action (Section 5), regardless
+   of whether it was system-correlated or manually reported — never a
+   direct write bypassing the Action layer.
 2. Incident Engine never fabricates a root cause. If AI Platform can't
    produce one (per that service's own "never guess" invariant), the
    Incident shows evidence without a manufactured root-cause field.
 3. Signals correlating to the same underlying failure produce one
-   Incident, not duplicates.
+   Incident, not duplicates (Section 12).
 4. An Incident's RBAC visibility is bounded by the visibility of the
    Resources it references — never broader.
 5. External ITSM sync failure never blocks or degrades the internal
    Incident lifecycle (Section 12).
+6. Comments are append-only — never edited or deleted after being
+   added, the same discipline `OBSERVABILITY.md` applies to telemetry
+   history (Section 4's rationale applies equally here: a ticket's
+   conversation history is exactly the kind of record that should stay
+   trustworthy for later review).
 
 ## 15. Future Extensions
 
 Automated remediation ("suggest a fix, get approval, execute it") —
 genuinely just composition of AI Platform's proposal + D-012's policy
 tiers + an ordinary Platform Action, but the full approval workflow
-isn't designed here. Anomaly-detection-triggered correlation — depends
-on Observability's own deferred alerting work. Concrete ITSM Provider
-implementations (ServiceNow, Jira, PagerDuty, Linear, GitHub Issues) —
-Technology tier.
+isn't designed here. Concrete ITSM Provider implementations (ServiceNow,
+Jira, PagerDuty, Linear, GitHub Issues) — Technology tier.
 
 ---

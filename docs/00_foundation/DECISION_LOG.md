@@ -584,3 +584,96 @@ this platform's principles argue against.
   against a running Operation — not bespoke mechanisms per Action type.
 
 ---
+
+## D-022 — Infrastructure Provisioning (resolves OQ-016)
+**Status:** Accepted
+
+**Decision:** NEXUS provisions underlying compute infrastructure —
+Kubernetes clusters and standalone VMs — itself, via a new
+**Infrastructure Provisioning Provider** category (D-013's pattern),
+sitting one layer *below* the existing Deployment Provider Contract.
+`Cluster` and `Virtual Machine` join the Glossary as new Resource kinds.
+"Bring your own cluster" is no longer the only supported mode — when a
+configured Infrastructure Provisioning Provider supports the target
+(a cloud API, Proxmox, or bare-metal bootstrap automation), NEXUS can
+create the substrate itself.
+
+**Rationale:** This is the gap named honestly in `OPEN_QUESTIONS.md`'s
+OQ-016 — Deployment Provider Contract only ever assumed a cluster
+already existed. Without this, NEXUS cannot honestly claim
+Azure-ARM-style parity (provisioning AKS, a VM, or a Resource Group's
+worth of compute) — it could only ever be "deploy onto infrastructure
+you already have," a materially narrower product.
+
+**The layering, stated precisely so this doesn't get conflated with
+what already exists:**
+```
+Infrastructure Provisioning Provider   ← new (this decision)
+  ProvisionCluster() / ProvisionVirtualMachine()
+        ↓ produces
+   Cluster / VirtualMachine (new Resource kinds)
+        ↓ becomes the target for
+Deployment Provider (D-004, unchanged)
+  Deploy() / Scale() / Observe()
+```
+
+**Implications:**
+- `Cluster` and `Virtual Machine` are new Resource kinds (Glossary,
+  Core Resource Model Section 3).
+- A new bounded context/service, **Infrastructure Provisioning**, owns
+  them — a Supporting subdomain (DDD Section 2's classification
+  reasoning: necessary and NEXUS-shaped, but provisioning compute isn't
+  itself the differentiator; what NEXUS does with it is).
+- **`DEPLOYMENT_PROVIDER_CONTRACT.md` is explicitly NOT reopened by
+  this decision.** It remains frozen exactly as it was — a `Cluster`
+  this new layer provisions simply becomes the `target` a Deployment
+  Provider already knows how to operate against. The two layers compose;
+  they do not merge. This is deliberate: the earlier freeze condition
+  ("only reopen if a second Provider reveals a flaw, or Deployment
+  Engine cannot express something") was never triggered — this is a new
+  layer beneath it, not a flaw in it.
+- Placement Policy (D-015) gains a new consideration — whether to
+  provision new compute or reuse existing — but this is a Placement
+  Policy decision, not something the Provisioning Provider itself
+  decides.
+- Provisioning credentials (cloud API keys, Proxmox credentials) are
+  managed through Configuration & Secrets Service like any other
+  credential (D-007, D-020) — the provisioning layer never hardcodes or
+  specially handles them.
+
+---
+
+## D-023 — Deployment Profile & Default Footprint (resolves OQ-015)
+**Status:** Accepted
+
+**Decision:** NEXUS does not define a "Lean" homelab profile. A real
+event broker, a real Identity Provider (WSO2 IS, D-017 unchanged), and a
+real Graph Query Store capability are a fixed cost at any deployment
+size — not a topology that gets swapped out for a lighter-weight variant
+on smaller hardware.
+
+**Rationale:** One code path to build, test, and reconcile is consistent
+with `ARCHITECTURAL_PRINCIPLES.md`'s Composition over Special Cases
+stance. A scaled-down variant would mean forking the capability
+contracts in `SYSTEM_ARCHITECTURE.md` Section 7 into a "full" and a
+"lean" version of each — exactly the kind of special-casing that
+principle rules out. Nothing about running the full stack precludes
+running it on modest hardware; the objection is to a second,
+reduced-capability architecture path, not to small deployments.
+
+**Implications:**
+- D-017 (Identity Provider Strategy) is unchanged — WSO2 IS remains the
+  default, with federation via OIDC/SAML for organizations that bring
+  their own.
+- `SYSTEM_ARCHITECTURE.md` Sections 7.1 (Durable Event Bus) and 7.3
+  (Graph Query Store) need no edit — they already state *required
+  properties*, not a topology exception, so there is nothing to walk
+  back.
+- No new Glossary term.
+- This does not preclude running the full stack on modest/homelab
+  hardware later (a deployment-size question); it precludes a
+  materially reduced-capability architecture path (an architecture
+  question). Those are different questions, and only the second one is
+  what OQ-015 asked.
+
+---

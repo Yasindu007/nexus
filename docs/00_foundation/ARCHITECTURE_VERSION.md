@@ -30,15 +30,18 @@ API Standards.
    technologies. Core Resource Model, Vertical Slice, Platform
    Blueprint, DDD, System Architecture, Control Plane Specification, API
    Standards.
-3. **Services** — ✅ **Soft-frozen.** All eight planned documents
-   complete: Resource Manager, Configuration & Secrets, Deployment
-   Provider Contract, Deployment Engine, Resource Graph, Observability,
-   AI Platform, Incident Engine, Marketplace. "Soft" — unlike the
-   Foundation, a genuine implementation-discovered gap can still amend
-   these directly; it just shouldn't be revisited for speculative
-   reasons. Notification Service and Capability Registry remain
-   Blueprint-level contracts only (Platform Blueprint, Section 2) —
-   deliberately not given their own documents, per the write-short
+3. **Services** — ✅ Soft-frozen core (8 documents), plus
+   **Infrastructure Provisioning** added post-hoc (D-022) — the
+   soft-freeze explicitly allows genuine-gap-driven additions, and this
+   qualifies: it closes OQ-016, not a speculative extension. All eight
+   original documents complete: Resource Manager, Configuration &
+   Secrets, Deployment Provider Contract, Deployment Engine, Resource
+   Graph, Observability, AI Platform, Incident Engine, Marketplace.
+   "Soft" — unlike the Foundation, a genuine implementation-discovered
+   gap can still amend these directly; it just shouldn't be revisited
+   for speculative reasons. Notification Service and Capability Registry
+   remain Blueprint-level contracts only (Platform Blueprint, Section 2)
+   — deliberately not given their own documents, per the write-short
    discipline; they were simple enough not to need one.
 
    **Pivot, agreed:** further Services-tier expansion (a dedicated

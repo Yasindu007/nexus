@@ -113,6 +113,9 @@ replica count" that sound action-adjacent.
 | AI Agent | Organization | `aiAgentId` | No | No |
 | Role / Role Assignment | Organization/Team/Project/Environment | `roleId` / `roleAssignmentId` | No | No |
 | Operation | Platform Control Plane (cross-cutting — tracks an Action against any kind) | `operationId` | No | No — see Section 3.1, `driftStatus` doesn't apply |
+| Cluster | Infrastructure Provisioning (platform-level or Organization-scoped) | `clusterId` | No (not applicable — a provisioning target, not a managed workload) | **Yes** — node drift is meaningful (D-022) |
+| Virtual Machine | Infrastructure Provisioning | `virtualMachineId` | No | **Yes** — same reasoning as Cluster |
+| Alert Rule | Observability | `alertRuleId` | No | No — evaluated, not reconciled |
 
 Note on **Marketplace Item vs. installation**: per D-010's clarification,
 the catalog listing (`marketplaceItemId`) is platform-global and not

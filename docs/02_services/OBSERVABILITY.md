@@ -34,6 +34,11 @@ directly.
   persisting or serving it** — closing the leak surface
   `DEPLOYMENT_ENGINE.md` (Section 12) flagged but explicitly left
   unsolved. See Section 10.
+- **Own and evaluate Alert Rules** (Glossary) — threshold conditions on
+  metrics/telemetry that, when crossed, publish `AlertTriggered` for
+  Incident Engine to consume (Section 6). This was named as this
+  service's own deferred Future Extension; promoted now that a real
+  need exists.
 
 ## 3. Non-responsibilities
 
@@ -46,16 +51,32 @@ directly.
 
 ## 4. Owned Resources
 
-None — a read/aggregation layer, no Resource kind of its own (Blueprint,
-Section 2).
+None beyond `Alert Rule` (Glossary) — a read/aggregation layer for
+telemetry, but a real Resource owner for alerting. `spec`: target
+Resource/kind, metric, threshold, comparator, duration, and
+**`severity`** (Low/Medium/High/Critical — the same vocabulary Incident
+uses for `priority`, deliberately, since a Critical Alert Rule and a P1
+Incident are the same concept at two different points in the pipeline).
+`status`: currently firing (true/false) — not a `phase`, an observed
+evaluation result (Section 2.3's precedent for kind-specific `status`
+shapes applies here too).
 
 ## 5. Owned Platform Actions
 
-None (Section 2's correction to the Blueprint applies here directly).
+| Action | Risk tier | Long-running? |
+|---|---|---|
+| `CreateAlertRule` | Low | No |
+| `DeleteAlertRule` | Low | No |
+
+(Section 2's correction to the Blueprint — `GetLogs`/`GetMetrics`/
+`GetEvents` are Queries, not Actions — still applies; these two are the
+first genuine mutating Actions this service owns.)
 
 ## 6. Published / Consumed Events
 
-**Publishes:** nothing — raw telemetry isn't modeled as a domain event.
+**Publishes:** `AlertTriggered` (Section 2) when an Alert Rule crosses
+its threshold — plus the automatic `AlertRuleCreated`/`Deleted`
+lifecycle events (Core Resource Model, Section 5.2).
 
 **Consumes:** `DeploymentStarted`/`Succeeded`/`Failed` (Blueprint,
 Section 2), to correlate telemetry with the deployment lifecycle it
@@ -109,6 +130,38 @@ yes/no-plus-redacted-text result does.
 This keeps the non-disclosure guarantee intact *and* solves the
 practical leak surface, rather than choosing one over the other.
 
+## 10a. Direct notification path for Critical severity — bypassing correlation delay, not correlation itself
+
+`AlertTriggered` has two independent consumers, not one replacing the
+other:
+
+```
+AlertTriggered
+   ├──→ Incident Engine (always) — correlates, dedupes, opens/updates
+   │     an Incident through its normal lifecycle. Unaffected by this
+   │     addition.
+   └──→ Notification Service (Critical severity only) — pages
+         immediately, in parallel, without waiting for correlation to
+         decide whether a ticket is warranted.
+```
+
+**Why both, not either/or:** Incident Engine's correlation and
+deduplication (`INCIDENT_ENGINE.md`, Section 12) exists to prevent
+alert-storm noise from becoming ten separate tickets for one underlying
+failure — that's still exactly the right behavior for ticket-tracking,
+and nothing here changes it. But correlation takes a moment, and for a
+`Critical`/P1-severity signal, the moment you'd wait for that is exactly
+the moment you'd want to already be paged. This isn't a faster ticket —
+it's an instant page that runs *alongside* the normal, still-correlated
+ticket. Both fire from the same `AlertTriggered` event; neither depends
+on the other's outcome.
+
+**Scope, deliberately narrow:** only `severity: Critical` Alert Rules
+get the direct path. `High`/`Medium`/`Low` go through Incident Engine's
+correlation only, same as `DeploymentFailed` and drift signals already
+do — this isn't a general "skip correlation" escape hatch, it's specific
+to the one case where correlation latency itself is the problem.
+
 ## 11. External Dependencies
 
 Deployment Provider(s) (live telemetry source), Resource Manager
@@ -158,7 +211,7 @@ read replicas (Technology tier).
 
 Distributed tracing correlation across multi-service request flows
 (beyond a single Application's deploy flow) — plausible, not designed
-now. Alerting thresholds and anomaly detection — Incident Engine's
-concern once specified, not duplicated here.
+now. Anomaly detection (beyond simple threshold Alert Rules) — no
+validated need yet.
 
 ---
