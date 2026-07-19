@@ -1,0 +1,86 @@
+language: "en-US"
+
+reviews:
+  profile: "assertive"
+  high_level_summary: true
+  auto_title_instructions: "Prefix with the implementation step if applicable, e.g. 'Step 2:'"
+  sequence_diagrams: true
+  estimate_code_review_effort: true
+  assess_linked_issues: true
+  related_issues: true
+  suggested_labels: true
+  auto_apply_labels: false
+  poem: false
+
+  path_filters:
+    - "!**/*.sum"
+    - "!services/**/go.sum"
+
+  path_instructions:
+    - path: "docs/00_foundation/**"
+      instructions: >
+        This tier is frozen. It may only change via a new, explicitly
+        cross-referenced Decision Log entry (never an in-place edit to
+        ARCHITECTURAL_PRINCIPLES.md, DECISION_LOG.md, GLOSSARY.md, or the
+        AKB). Flag any edit here that isn't an additive Decision Log entry
+        following the existing D-0NN format.
+    - path: "docs/01_design/**"
+      instructions: >
+        Soft-frozen. Direct amendment is only acceptable for a genuine
+        implementation-discovered gap, not speculative changes. Flag edits
+        that look speculative or that invent a new concept not already in
+        the Glossary or Decision Log.
+    - path: "docs/02_services/**"
+      instructions: >
+        Soft-frozen, same rule as docs/01_design/**.
+    - path: "services/**/*.go"
+      instructions: >
+        Every Resource kind must conform to the base envelope (metadata/
+        spec/status) rather than a bespoke shape. Every state-changing
+        operation should be exposed as a Platform Action via
+        POST .../actions/{type}, never business logic embedded directly in
+        a handler that bypasses this. Flag direct database/store writes
+        that bypass a Repository-style boundary.
+    - path: "IMPLEMENTATION_NOTES.md"
+      instructions: >
+        This is a scratchpad, not architecture. Entries should follow the
+        file's own documented format (date, implementation stage,
+        observation, category guess) and should not themselves constitute
+        an architecture decision.
+
+  auto_review:
+    enabled: true
+    base_branches:
+      - "suggestions"
+      - "main"
+
+  finishing_touches:
+    docstrings:
+      enabled: true
+    unit_tests:
+      enabled: true
+    autofix:
+      enabled: true
+
+  tools:
+    golangci-lint:
+      enabled: true
+      config_file: "services/.golangci.yml"
+    gitleaks:
+      enabled: true
+    trufflehog:
+      enabled: true
+    yamllint:
+      enabled: true
+    markdownlint:
+      enabled: true
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "CLAUDE.md"
+      - "docs/00_foundation/ARCHITECTURAL_PRINCIPLES.md"
+      - "docs/00_foundation/ARCHITECTURE_REVIEW_CHECKLIST.md"
+  learnings:
+    scope: "auto"
