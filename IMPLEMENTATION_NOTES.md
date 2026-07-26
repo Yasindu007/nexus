@@ -259,4 +259,28 @@ if the last one)_
   distinguishes the `resources_pkey` constraint from the
   `resources_org_kind_name_active_idx` one via `pgErr.ConstraintName`.
 
+- **2026-07-19** — Step 2 (Control Plane), found by the mandatory
+  `/security-review` pass. The Idempotency-Key cache key
+  (`key, actionType, callerSubjectID, organizationID`) didn't include the
+  target resource — a caller holding a Resource-scope grant restricted to
+  one resource (no organization-wide grant) could reuse the same
+  Idempotency-Key against a *different* resource of the same actionType and
+  have the first resource's cached success replayed for the second, with
+  `policy.Engine.Evaluate` never invoked for the real request. This is
+  distinct from the still-open Idempotency-Key TOCTOU race logged above
+  (double-execution under concurrent retries) — this was a missing scoping
+  dimension on an otherwise-working cache, not a race. → **Bug, fixed**:
+  added `targetResourceID` to `idempotency.Store`'s interface, the Postgres
+  implementation, and the `idempotency_keys` table's primary key
+  (`uuid.Nil` for creation-style actions, matching
+  `dispatcher.InvokeRequest.TargetResourceID`'s existing convention).
+  Regression-tested in `internal/idempotency/postgres/repository_test.go`'s
+  `TestRepository_Lookup_DoesNotCrossTargetResource`. This is also the first
+  test coverage `internal/idempotency` has had — extracted the
+  testcontainers/migration bootstrap into a new shared `internal/dbtest`
+  package rather than duplicating it a third time (the exact trigger
+  condition `audit/postgres/testhelpers.go`'s own comment had named);
+  `audit/postgres` now uses the shared helper too, `resource/postgres`'s
+  own copy is left untouched (soft-frozen, Step 1).
+
 ---
