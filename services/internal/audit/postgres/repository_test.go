@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/nexus-cloud-platform/nexus/internal/audit"
+	"github.com/nexus-cloud-platform/nexus/internal/dbtest"
 )
 
 func testRecord(actionID uuid.UUID) audit.Record {
@@ -30,7 +31,7 @@ func testRecord(actionID uuid.UUID) audit.Record {
 }
 
 func TestRepository_AppendAndListByActionID(t *testing.T) {
-	pool := newTestPool(t)
+	pool := dbtest.NewTestPool(t)
 	repo := New(pool)
 	ctx := context.Background()
 
@@ -58,7 +59,7 @@ func TestRepository_AppendAndListByActionID(t *testing.T) {
 }
 
 func TestRepository_ListByOperationID(t *testing.T) {
-	pool := newTestPool(t)
+	pool := dbtest.NewTestPool(t)
 	repo := New(pool)
 	ctx := context.Background()
 
@@ -88,7 +89,7 @@ func TestRepository_ListByOperationID(t *testing.T) {
 }
 
 func TestRepository_ListByActionID_Empty(t *testing.T) {
-	pool := newTestPool(t)
+	pool := dbtest.NewTestPool(t)
 	repo := New(pool)
 	ctx := context.Background()
 

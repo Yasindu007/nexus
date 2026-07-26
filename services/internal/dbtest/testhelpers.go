@@ -1,6 +1,13 @@
 //go:build integration
 
-package postgres
+// Package dbtest provides a shared testcontainers-backed Postgres pool for
+// integration tests across postgres-backed packages. internal/resource/postgres's
+// own testhelpers.go predates this package and is left as-is (soft-frozen,
+// Step 1); this package exists so a third consumer (internal/audit/postgres
+// was the second, duplicated rather than extracted at the time) doesn't
+// duplicate the same ~60 lines a third time — the exact trigger condition
+// internal/audit/postgres/testhelpers.go's own doc comment named.
+package dbtest
 
 import (
 	"context"
@@ -15,11 +22,12 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
-// newTestPool mirrors internal/resource/postgres/testhelpers.go's helper of
-// the same name — duplicated rather than extracted into a shared exported
-// helper, since Step 1's file is frozen and no third package needs this yet
-// (log-implementation-note candidate: revisit if a third package needs it).
-func newTestPool(t *testing.T) *pgxpool.Pool {
+// NewTestPool starts an ephemeral Postgres container, applies db/migrations
+// (the same files `make migrate-up` runs against a developer's docker-compose
+// Postgres, so the test schema never drifts from the dev schema), and returns
+// a connected pool. The container and pool are torn down automatically via
+// t.Cleanup.
+func NewTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	ctx := context.Background()
 
@@ -61,7 +69,7 @@ func runMigrations(t *testing.T, dsn string) {
 	if !ok {
 		t.Fatal("could not determine test file path")
 	}
-	migrationsDir := filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "db", "migrations")
+	migrationsDir := filepath.Join(filepath.Dir(thisFile), "..", "..", "db", "migrations")
 	sourceURL := "file://" + filepath.ToSlash(migrationsDir)
 
 	m, err := migrate.New(sourceURL, dsn)

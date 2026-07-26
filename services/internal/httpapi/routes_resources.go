@@ -195,20 +195,27 @@ func (s *Server) invokeGenericHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Server) invokeAndRespond(w http.ResponseWriter, r *http.Request, req dispatcher.InvokeRequest) {
 	idemKey := r.Header.Get("Idempotency-Key")
 
-	// callerSubjectID + req.OrganizationID scope the idempotency lookup/store
-	// to this caller acting in this Organization — an Idempotency-Key is a
-	// client-supplied string, so without callerSubjectID, one caller reusing
-	// (or guessing/observing) another caller's key for the same actionType
-	// would replay that other caller's stored response verbatim, bypassing
-	// policy evaluation for their own request entirely; without
-	// OrganizationID too, a caller who holds RoleAssignments in multiple
-	// Organizations could get back a stale response captured in a different
-	// Organization for the same key+actionType, again skipping policy
-	// evaluation for the real request's actual Organization.
+	// callerSubjectID + req.OrganizationID + req.TargetResourceID scope the
+	// idempotency lookup/store to this caller acting in this Organization
+	// against this specific target — an Idempotency-Key is a client-supplied
+	// string, so without callerSubjectID, one caller reusing (or
+	// guessing/observing) another caller's key for the same actionType would
+	// replay that other caller's stored response verbatim, bypassing policy
+	// evaluation for their own request entirely; without OrganizationID too,
+	// a caller who holds RoleAssignments in multiple Organizations could get
+	// back a stale response captured in a different Organization for the
+	// same key+actionType, again skipping policy evaluation for the real
+	// request's actual Organization. TargetResourceID closes a further gap:
+	// a caller holding a Resource-scope grant restricted to one resource
+	// (no organization-wide grant) could otherwise reuse the same key
+	// against a different resource and replay the first resource's cached
+	// success, again with zero policy evaluation for the real request
+	// (security-review finding, Control Plane step). uuid.Nil is used as-is
+	// for creation-style actions, which have no target resource.
 	callerSubjectID := req.Caller.SubjectID()
 
 	if idemKey != "" {
-		if status, body, found, err := s.idempotency.Lookup(r.Context(), idemKey, req.ActionType, callerSubjectID, req.OrganizationID); err != nil {
+		if status, body, found, err := s.idempotency.Lookup(r.Context(), idemKey, req.ActionType, callerSubjectID, req.OrganizationID, req.TargetResourceID); err != nil {
 			s.logger.Error("idempotency lookup failed", "error", err)
 		} else if found {
 			writeRaw(w, status, body)
@@ -221,7 +228,7 @@ func (s *Server) invokeAndRespond(w http.ResponseWriter, r *http.Request, req di
 	writeRaw(w, status, body)
 
 	if idemKey != "" {
-		if storeErr := s.idempotency.Store(r.Context(), idemKey, req.ActionType, callerSubjectID, req.OrganizationID, status, body); storeErr != nil {
+		if storeErr := s.idempotency.Store(r.Context(), idemKey, req.ActionType, callerSubjectID, req.OrganizationID, req.TargetResourceID, status, body); storeErr != nil {
 			s.logger.Error("failed to store idempotency record", "error", storeErr)
 		}
 	}
