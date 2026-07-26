@@ -82,10 +82,10 @@ func (testInputValidator) Validate(raw json.RawMessage) error {
 	return in.Validate()
 }
 
-func newTestDispatcher(t *testing.T) (*Dispatcher, resource.Repository, *action.Registry, *fakeAuditRepo) {
+func newTestDispatcher(t *testing.T) (*Dispatcher, resource.Repository, *action.Catalog, *fakeAuditRepo) {
 	t.Helper()
 	repo := resourcetest.New()
-	reg := action.NewRegistry()
+	reg := action.NewCatalog()
 	pol := policy.NewEngine(repo)
 	ops := operation.NewTracker(repo)
 	auditRepo := &fakeAuditRepo{}

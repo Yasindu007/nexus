@@ -1,5 +1,5 @@
 // Package dispatcher implements the Action API's orchestration: the call
-// flow from Control Plane Spec §3 tying together action.Registry,
+// flow from Control Plane Spec §3 tying together action.Catalog,
 // policy.Engine, operation.Tracker, and audit.Repository for every Platform
 // Action invocation.
 package dispatcher
@@ -55,7 +55,7 @@ type InvokeResult struct {
 
 // Dispatcher orchestrates one Platform Action invocation end to end.
 type Dispatcher struct {
-	actions  *action.Registry
+	actions  *action.Catalog
 	policy   *policy.Engine
 	ops      *operation.Tracker
 	auditLog audit.Repository
@@ -64,7 +64,7 @@ type Dispatcher struct {
 }
 
 // New returns a Dispatcher wired to the given subsystems.
-func New(actions *action.Registry, pol *policy.Engine, ops *operation.Tracker, auditLog audit.Repository, events eventbus.Publisher, logger *slog.Logger) *Dispatcher {
+func New(actions *action.Catalog, pol *policy.Engine, ops *operation.Tracker, auditLog audit.Repository, events eventbus.Publisher, logger *slog.Logger) *Dispatcher {
 	return &Dispatcher{actions: actions, policy: pol, ops: ops, auditLog: auditLog, events: events, logger: logger}
 }
 

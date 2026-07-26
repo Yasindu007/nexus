@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-func TestRegistry_RegisterAndGet(t *testing.T) {
-	reg := NewRegistry()
+func TestCatalog_RegisterAndGet(t *testing.T) {
+	reg := NewCatalog()
 	def := Definition{ActionType: "CreateOrganization", Version: 1}
 
 	if err := reg.Register(def); err != nil {
@@ -22,15 +22,15 @@ func TestRegistry_RegisterAndGet(t *testing.T) {
 	}
 }
 
-func TestRegistry_Get_Unknown(t *testing.T) {
-	reg := NewRegistry()
+func TestCatalog_Get_Unknown(t *testing.T) {
+	reg := NewCatalog()
 	if _, ok := reg.Get("DoesNotExist"); ok {
 		t.Fatal("Get: expected ok=false for unregistered action type")
 	}
 }
 
-func TestRegistry_Register_Collision(t *testing.T) {
-	reg := NewRegistry()
+func TestCatalog_Register_Collision(t *testing.T) {
+	reg := NewCatalog()
 	def := Definition{ActionType: "CreateOrganization"}
 
 	if err := reg.Register(def); err != nil {
@@ -42,8 +42,8 @@ func TestRegistry_Register_Collision(t *testing.T) {
 	}
 }
 
-func TestRegistry_List_SortedByActionType(t *testing.T) {
-	reg := NewRegistry()
+func TestCatalog_List_SortedByActionType(t *testing.T) {
+	reg := NewCatalog()
 	for _, at := range []string{"CreateSecret", "CreateOrganization", "DeployApplication"} {
 		if err := reg.Register(Definition{ActionType: at}); err != nil {
 			t.Fatalf("Register(%s): %v", at, err)

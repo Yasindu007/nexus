@@ -89,9 +89,10 @@ type Handler func(ctx context.Context, inv Invocation) (HandlerResult, error)
 // isLongRunning" plus isCancellable/isQuery.
 type Definition struct {
 	ActionType string
-	// Version starts at 1 for every Step 2 action. A real versioned catalog
-	// (distinct actionType strings like "DeployApplication.v2") is Step 3's
-	// Action Catalog; Step 2 has no action with more than one version.
+	// Version starts at 1 for every Step 2 action. A distinct version gets
+	// its own actionType string (e.g. "DeployApplication.v2", API Standards
+	// §8 / Control Plane Spec §5) rather than a second lookup axis on
+	// Catalog; Step 2 has no action with more than one version.
 	Version int
 
 	TargetKinds []resource.Kind

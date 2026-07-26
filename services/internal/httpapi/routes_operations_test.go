@@ -34,7 +34,7 @@ func (noopAuditRepo) ListByOperationID(ctx context.Context, operationID uuid.UUI
 
 func newTestServerForOperations() (*httptest.Server, uuid.UUID, uuid.UUID) {
 	repo := resourcetest.New()
-	reg := action.NewRegistry()
+	reg := action.NewCatalog()
 	ops := operation.NewTracker(repo)
 	pol := policy.NewEngine(repo)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
