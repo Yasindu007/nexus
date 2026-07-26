@@ -151,27 +151,27 @@ func TestVerticalSlice_EndToEnd(t *testing.T) {
 	userA := uuid.New()
 
 	// 1. Create Organization (RBAC bootstrap).
-	status, body := doJSON(t, http.MethodPost, server.URL+"/organizations", userA, map[string]string{"name": "acme"})
+	status, body := doJSON(t, http.MethodPost, server.URL+"/v1/organizations", userA, map[string]string{"name": "acme"})
 	if status != http.StatusOK {
 		t.Fatalf("CreateOrganization: status = %d, body = %+v", status, body)
 	}
 	orgID := body["data"].(map[string]any)["resourceId"].(string)
 
 	// 2. Create Project.
-	status, body = doJSON(t, http.MethodPost, fmt.Sprintf("%s/organizations/%s/projects", server.URL, orgID), userA, map[string]string{"name": "web"})
+	status, body = doJSON(t, http.MethodPost, fmt.Sprintf("%s/v1/organizations/%s/projects", server.URL, orgID), userA, map[string]string{"name": "web"})
 	if status != http.StatusOK {
 		t.Fatalf("CreateProject: status = %d, body = %+v", status, body)
 	}
 
 	// 3. Create Environment.
-	status, body = doJSON(t, http.MethodPost, fmt.Sprintf("%s/organizations/%s/environments", server.URL, orgID), userA,
+	status, body = doJSON(t, http.MethodPost, fmt.Sprintf("%s/v1/organizations/%s/environments", server.URL, orgID), userA,
 		map[string]string{"name": "prod", "projectId": uuid.New().String()})
 	if status != http.StatusOK {
 		t.Fatalf("CreateEnvironment: status = %d, body = %+v", status, body)
 	}
 
 	// 4. Deploy Application (long-running).
-	status, body = doJSON(t, http.MethodPost, fmt.Sprintf("%s/organizations/%s/applications", server.URL, orgID), userA,
+	status, body = doJSON(t, http.MethodPost, fmt.Sprintf("%s/v1/organizations/%s/applications", server.URL, orgID), userA,
 		map[string]any{"name": "api", "source": map[string]string{"repo": "https://example.com/repo.git", "ref": "main"}})
 	if status != http.StatusAccepted {
 		t.Fatalf("DeployApplication: status = %d, body = %+v", status, body)
@@ -186,7 +186,7 @@ func TestVerticalSlice_EndToEnd(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	var finalPhase string
 	for time.Now().Before(deadline) {
-		status, body = doJSON(t, http.MethodGet, server.URL+"/operations/"+operationID, userA, nil)
+		status, body = doJSON(t, http.MethodGet, server.URL+"/v1/operations/"+operationID, userA, nil)
 		if status != http.StatusOK {
 			t.Fatalf("GetOperation: status = %d, body = %+v", status, body)
 		}
@@ -203,7 +203,7 @@ func TestVerticalSlice_EndToEnd(t *testing.T) {
 	// 6. RBAC-deny path: a different identity (no RoleAssignment) may not
 	// create a Project in org A's scope.
 	userB := uuid.New()
-	status, body = doJSON(t, http.MethodPost, fmt.Sprintf("%s/organizations/%s/projects", server.URL, orgID), userB, map[string]string{"name": "intruder"})
+	status, body = doJSON(t, http.MethodPost, fmt.Sprintf("%s/v1/organizations/%s/projects", server.URL, orgID), userB, map[string]string{"name": "intruder"})
 	if status != http.StatusForbidden {
 		t.Fatalf("expected 403 for unauthorized caller, got %d, body = %+v", status, body)
 	}

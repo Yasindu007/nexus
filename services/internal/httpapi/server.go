@@ -62,26 +62,29 @@ func NewServer(
 	}
 }
 
-// Mux builds the routing table (API Standards §1).
+// Mux builds the routing table (API Standards §1). Every route is under
+// /v1, per API Standards §8's URL-version-prefix convention — independent of
+// Action Definition versioning (e.g. DeployApplication.v2), which is a
+// separate axis handled inside action.Registry, not in the URL.
 func (s *Server) Mux() *http.ServeMux {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("POST /organizations", s.createOrganizationHandler)
-	mux.HandleFunc("POST /organizations/{organizationId}/projects", s.creationSugarHandler("CreateProject"))
-	mux.HandleFunc("POST /organizations/{organizationId}/environments", s.creationSugarHandler("CreateEnvironment"))
-	mux.HandleFunc("POST /organizations/{organizationId}/applications", s.creationSugarHandler("DeployApplication"))
-	mux.HandleFunc("POST /organizations/{organizationId}/databases", s.creationSugarHandler("CreateDatabase"))
-	mux.HandleFunc("POST /organizations/{organizationId}/configuration-packs", s.creationSugarHandler("CreateConfigurationPack"))
-	mux.HandleFunc("POST /organizations/{organizationId}/secrets", s.creationSugarHandler("CreateSecret"))
+	mux.HandleFunc("POST /v1/organizations", s.createOrganizationHandler)
+	mux.HandleFunc("POST /v1/organizations/{organizationId}/projects", s.creationSugarHandler("CreateProject"))
+	mux.HandleFunc("POST /v1/organizations/{organizationId}/environments", s.creationSugarHandler("CreateEnvironment"))
+	mux.HandleFunc("POST /v1/organizations/{organizationId}/applications", s.creationSugarHandler("DeployApplication"))
+	mux.HandleFunc("POST /v1/organizations/{organizationId}/databases", s.creationSugarHandler("CreateDatabase"))
+	mux.HandleFunc("POST /v1/organizations/{organizationId}/configuration-packs", s.creationSugarHandler("CreateConfigurationPack"))
+	mux.HandleFunc("POST /v1/organizations/{organizationId}/secrets", s.creationSugarHandler("CreateSecret"))
 
-	mux.HandleFunc("GET /applications/{applicationId}/status", s.getApplicationStatusHandler)
+	mux.HandleFunc("GET /v1/applications/{applicationId}/status", s.getApplicationStatusHandler)
 
-	mux.HandleFunc("POST /{resourceType}/{resourceId}/actions/{actionType}", s.invokeGenericHandler)
+	mux.HandleFunc("POST /v1/{resourceType}/{resourceId}/actions/{actionType}", s.invokeGenericHandler)
 
-	mux.HandleFunc("GET /actions", s.listActionsHandler)
-	mux.HandleFunc("GET /actions/{actionType}", s.describeActionHandler)
+	mux.HandleFunc("GET /v1/actions", s.listActionsHandler)
+	mux.HandleFunc("GET /v1/actions/{actionType}", s.describeActionHandler)
 
-	mux.HandleFunc("GET /operations/{operationId}", s.getOperationHandler)
+	mux.HandleFunc("GET /v1/operations/{operationId}", s.getOperationHandler)
 
 	return mux
 }

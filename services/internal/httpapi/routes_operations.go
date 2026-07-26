@@ -24,6 +24,13 @@ var getOperationQueryDefinition = action.Definition{
 }
 
 // operationView is the wire shape of an Operation (Control Plane Spec §4).
+//
+// ResourceVersion is included specifically so a client can construct the
+// If-Match header CancelOperation requires (API Standards §4) — without it,
+// there is no way for a real caller to learn the value needed to cancel an
+// Operation at all, since ExpectedVersion otherwise defaults to 0 while every
+// Operation is created at version 1 (security/correctness finding, Control
+// Plane step: the CAS would unconditionally reject a version-less cancel).
 type operationView struct {
 	OperationID       string          `json:"operationId"`
 	ActionType        string          `json:"actionType"`
@@ -34,6 +41,7 @@ type operationView struct {
 	ProgressPercent   int             `json:"progressPercent"`
 	Result            json.RawMessage `json:"result,omitempty"`
 	ErrorMessage      string          `json:"errorMessage,omitempty"`
+	ResourceVersion   int64           `json:"resourceVersion"`
 }
 
 func toOperationView(res resource.Resource) (operationView, error) {
@@ -63,6 +71,7 @@ func toOperationView(res resource.Resource) (operationView, error) {
 		ProgressPercent:   extra.ProgressPercent,
 		Result:            extra.Result,
 		ErrorMessage:      extra.ErrorMessage,
+		ResourceVersion:   res.Metadata.ResourceVersion,
 	}, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/google/uuid"
@@ -140,6 +141,28 @@ func (s *Server) invokeGenericHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A Resource-scope RoleAssignment grants permission scoped to this exact
+	// target resource — but nothing in policy.matchScope checks that the
+	// invoked action actually operates on a resource of this kind (Definition
+	// carries its own TargetKinds independent of the URL). Without this
+	// check, a Contributor grant scoped narrowly to one Environment could
+	// invoke e.g. CreateSecret against that Environment's ID and have it
+	// authorized purely because *some* Resource-scope grant exists on that
+	// ID, even though CreateSecret's Handler never reads TargetResourceID and
+	// creates an organization-wide Secret instead (security-review finding,
+	// Control Plane step: a narrow single-resource grant must never
+	// authorize an action unrelated to that resource's own kind).
+	//
+	// An unregistered actionType is deliberately NOT rejected here — that
+	// falls through to dispatcher.Invoke below, which is the single place
+	// that audits an unregistered-action invocation attempt (Control Plane
+	// Spec §6). Short-circuiting here too would silently bypass that audit
+	// record for this route only.
+	if def, ok := s.actions.Get(actionType); ok && !slices.Contains(def.TargetKinds, kind) {
+		writeErrorResponse(w, http.StatusNotFound, "ACTION_NOT_FOUND", fmt.Sprintf("action %q does not target resource type %q", actionType, resourceType), "", nil)
+		return
+	}
+
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeErrorResponse(w, http.StatusBadRequest, "INVALID_INPUT", "could not read request body", "", nil)
@@ -229,7 +252,7 @@ func (s *Server) buildInvokeResponseBytes(result dispatcher.InvokeResult, err er
 	env := dataEnvelope{Data: longRunningView{
 		OperationID: result.OperationID.String(),
 		Phase:       string(result.Phase),
-		PollURL:     "/operations/" + result.OperationID.String(),
+		PollURL:     "/v1/operations/" + result.OperationID.String(),
 	}, Meta: newMeta()}
 	b, marshalErr := json.Marshal(env)
 	if marshalErr != nil {

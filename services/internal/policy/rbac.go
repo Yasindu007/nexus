@@ -17,31 +17,46 @@ import (
 // needs to cross an Organization boundary — consistent with D-016's "Permission
 // resolution never has to cross an Organization boundary."
 func (e *Engine) assignmentsForCaller(ctx context.Context, caller identity.Identity, organizationID uuid.UUID) ([]RoleAssignmentSpec, error) {
-	result, err := e.repo.List(ctx, resource.ListOptions{
-		OrganizationID: organizationID,
-		Kind:           Kind,
-		PageSize:       500,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list role assignments: %w", err)
-	}
-
 	subject := caller.SubjectID()
 	var specs []RoleAssignmentSpec
-	for _, res := range result.Items {
-		spec, err := resource.DecodeSpec[RoleAssignmentSpec](res)
+	cursor := ""
+
+	// Follows every page rather than reading only the first 500 rows — a
+	// single-page read would silently make RoleAssignments past the first
+	// page invisible to Evaluate for every caller in an Organization that
+	// size, producing an incorrect deny with no error or log signal
+	// (security/correctness finding, Control Plane step).
+	for {
+		result, err := e.repo.List(ctx, resource.ListOptions{
+			OrganizationID: organizationID,
+			Kind:           Kind,
+			PageSize:       500,
+			Cursor:         cursor,
+		})
 		if err != nil {
-			return nil, fmt.Errorf("decode role assignment %s: %w", res.Metadata.ResourceID, err)
+			return nil, fmt.Errorf("list role assignments: %w", err)
 		}
-		if caller.IsAI() {
-			if spec.SubjectAIAgentID != nil && *spec.SubjectAIAgentID == subject {
+
+		for _, res := range result.Items {
+			spec, err := resource.DecodeSpec[RoleAssignmentSpec](res)
+			if err != nil {
+				return nil, fmt.Errorf("decode role assignment %s: %w", res.Metadata.ResourceID, err)
+			}
+			if caller.IsAI() {
+				if spec.SubjectAIAgentID != nil && *spec.SubjectAIAgentID == subject {
+					specs = append(specs, spec)
+				}
+				continue
+			}
+			if spec.SubjectUserID != nil && *spec.SubjectUserID == subject {
 				specs = append(specs, spec)
 			}
-			continue
 		}
-		if spec.SubjectUserID != nil && *spec.SubjectUserID == subject {
-			specs = append(specs, spec)
+
+		if result.NextCursor == "" {
+			break
 		}
+		cursor = result.NextCursor
 	}
 	return specs, nil
 }

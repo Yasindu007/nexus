@@ -70,7 +70,7 @@ func TestGetOperationHandler_DeniesUnrelatedCaller(t *testing.T) {
 	defer server.Close()
 
 	// The owner can read their own Operation.
-	req, _ := http.NewRequest(http.MethodGet, server.URL+"/operations/"+opID.String(), nil)
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/v1/operations/"+opID.String(), nil)
 	req.Header.Set(identity.DebugUserIDHeader, ownerID.String())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -83,7 +83,7 @@ func TestGetOperationHandler_DeniesUnrelatedCaller(t *testing.T) {
 
 	// An unrelated caller with no RoleAssignment anywhere must be denied.
 	intruderID := uuid.New()
-	req, _ = http.NewRequest(http.MethodGet, server.URL+"/operations/"+opID.String(), nil)
+	req, _ = http.NewRequest(http.MethodGet, server.URL+"/v1/operations/"+opID.String(), nil)
 	req.Header.Set(identity.DebugUserIDHeader, intruderID.String())
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {

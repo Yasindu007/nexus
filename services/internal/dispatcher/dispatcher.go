@@ -84,6 +84,24 @@ func (d *Dispatcher) Invoke(ctx context.Context, req InvokeRequest) (InvokeResul
 
 	def, ok := d.actions.Get(req.ActionType)
 	if !ok {
+		// No Definition exists to build a normal appendAudit call from (that's
+		// the point being audited), so this constructs the Record directly —
+		// Control Plane Spec §6 asks for every invocation to be traceable,
+		// including attempts against a nonexistent actionType (e.g. probing
+		// for privileged action names), not only invocations of real ones.
+		d.appendAuditRecord(ctx, audit.Record{
+			AuditID:           uuid.New(),
+			ActionID:          actionID,
+			ActionType:        req.ActionType,
+			CallerUserID:      req.Caller.UserID,
+			CallerAIAgentID:   req.Caller.AIAgentID,
+			OrganizationID:    req.OrganizationID,
+			TargetResourceIDs: nonNilTargets(req.TargetResourceID),
+			Decision:          audit.DecisionDeny,
+			MatchedRule:       "action not registered",
+			ErrorCode:         "ACTION_NOT_FOUND",
+			Timestamp:         time.Now().UTC(),
+		})
 		return InvokeResult{ActionID: actionID}, fmt.Errorf("%w: %s", ErrActionNotFound, req.ActionType)
 	}
 
@@ -97,6 +115,12 @@ func (d *Dispatcher) Invoke(ctx context.Context, req InvokeRequest) (InvokeResul
 
 	decision, err := d.policy.Evaluate(ctx, req.Caller, def, req.OrganizationID, req.TargetResourceID)
 	if err != nil {
+		// A Policy Engine error (e.g. the underlying RoleAssignment list query
+		// failing) is not a deny — the caller was never actually evaluated —
+		// but the attempt must still be traceable (Control Plane Spec §6), and
+		// fails closed (audited as denied, not silently dropped) rather than
+		// leaving a caller's high-risk-action attempt with zero audit trail.
+		d.appendAudit(ctx, actionID, def, req.Caller, req.OrganizationID, req.TargetResourceID, audit.DecisionDeny, "policy evaluation error", nil, "INTERNAL")
 		return InvokeResult{ActionID: actionID}, err
 	}
 	if !decision.Allowed {
@@ -163,25 +187,18 @@ func (d *Dispatcher) invokeLongRunning(ctx context.Context, def action.Definitio
 		CreatedBy:         inv.Caller.SubjectID(),
 	})
 	if err != nil {
+		// The Policy Engine already returned Allow at this point — an
+		// operation-creation failure is an execution failure, not a policy
+		// outcome, but it must still be audited (Control Plane Spec §6:
+		// "Audit Log records the invocation regardless"), the same way
+		// invokeSynchronous audits a Handler failure below.
+		d.appendAudit(ctx, inv.ActionID, def, inv.Caller, inv.OrganizationID, inv.TargetResourceID, audit.DecisionAllow, decision.MatchedRule, nil, "INTERNAL")
 		return InvokeResult{ActionID: inv.ActionID}, fmt.Errorf("create operation: %w", err)
 	}
 	opID := op.Metadata.ResourceID
 	inv.OperationID = &opID
 
-	d.appendAuditRecord(ctx, audit.Record{
-		AuditID:           uuid.New(),
-		ActionID:          inv.ActionID,
-		ActionType:        def.ActionType,
-		ActionVersion:     def.Version,
-		CallerUserID:      inv.Caller.UserID,
-		CallerAIAgentID:   inv.Caller.AIAgentID,
-		OrganizationID:    inv.OrganizationID,
-		TargetResourceIDs: nonNilTargets(inv.TargetResourceID),
-		Decision:          audit.DecisionAllow,
-		MatchedRule:       decision.MatchedRule,
-		OperationID:       &opID,
-		Timestamp:         time.Now().UTC(),
-	})
+	d.appendAudit(ctx, inv.ActionID, def, inv.Caller, inv.OrganizationID, inv.TargetResourceID, audit.DecisionAllow, decision.MatchedRule, &opID, "")
 
 	go d.runAsync(def, inv, opID, op.Metadata.ResourceVersion)
 
