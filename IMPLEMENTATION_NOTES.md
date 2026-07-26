@@ -41,6 +41,136 @@
   layering finer-grained, kind-aware uniqueness on top of this generic
   floor, not by adding a generic `parentId` field to the base envelope.
 
+- **2026-07-19** — Step 2 (Control Plane). `policy.Engine`'s RBAC scope-walk
+  only resolves `Organization` and specific-`Resource` scope; `Team`/
+  `Project`/`Environment` scopes are representable in `RoleAssignmentSpec`
+  (so no future data migration is needed) but nothing walks them yet, since
+  Resource Manager (Step 5) doesn't exist to supply real parent-chain data.
+  Initial category guess: Implementation detail — expected to be resolved by
+  Resource Manager/Resource Graph (Steps 5–6) adding the walk, not by
+  changing `RoleAssignmentSpec`'s shape.
+
+- **2026-07-19** — Step 2 (Control Plane). `Role` (`OrganizationOwner` /
+  `Contributor` / `Viewer`) is a small, fixed, in-process Go enum rather than
+  a persisted Resource kind — `RoleAssignment` is the persisted kind instead.
+  A literal "Role as a Resource" hits a bootstrap problem: every
+  `resource.CreateInput` requires a non-nil `OrganizationID`, but a Role is
+  conceptually platform-wide and predates any Organization. Initial category
+  guess: Implementation detail, but flag for revisit if tenant-custom roles
+  are ever needed — that would likely force Role to become a real Resource
+  kind and reopen this bootstrap question properly.
+
+- **2026-07-19** — Step 2 (Control Plane). `operation.Tracker` is the one
+  Step 2 component that calls `resource.Repository.UpdateStatus` directly —
+  Step 1's `Repository` doc comment frames that method as something "the
+  Action API (Step 2) should never need to import a path capable of
+  calling." Operations have no reconciliation loop and no future Resource
+  Manager owner (the Blueprint assigns "Operation records" to the Control
+  Plane itself), so this was treated as a narrow, intentional exception
+  rather than a violation. Initial category guess: Implementation detail —
+  worth the Step 1 author's explicit confirmation that this reading is
+  correct.
+
+- **2026-07-19** — Step 2 (Control Plane). `identity.InsecureDevResolver` is
+  a deliberate, temporary authentication bypass (any caller can claim any
+  identity via an unsigned debug header), gated behind
+  `NEXUS_INSECURE_DEV_AUTH=true` at startup. It must be replaced by a real
+  D-017-backed resolver before any non-development deployment. Initial
+  category guess: Implementation detail (tracked, not forgotten) — becomes
+  a blocking dependency once Identity Provider integration is built.
+
+- **2026-07-19** — Step 2 (Control Plane). `vslice.DeployApplication`'s
+  Operation completes via an in-process goroutine immediately after
+  recording desired state, not real asynchronous work — there is no
+  Deployment Engine yet to actually do anything. The `Create → Running →
+  Succeeded`, polled-via-`GetOperation` code path is real; only the "work"
+  is instantaneous. Deployment Engine (Step 8) is expected to replace only
+  this handler's body, not `IsLongRunning`/the Handler signature. Initial
+  category guess: Implementation detail.
+
+- **2026-07-19** — Step 2 (Control Plane). `GetResourceGraph` (one of the
+  Vertical Slice milestone's ~9 actions) was deliberately left unregistered
+  this step — no dependency/relationship-edge data model exists anywhere in
+  Step 1's envelope, and there's no 501-style error code in
+  `API_STANDARDS.md` to invent for "not implemented." It correctly 404s as
+  `ACTION_NOT_FOUND` today. Initial category guess: Implementation detail —
+  resolved by registering it once Resource Graph (Step 6) exists.
+
+- **2026-07-19** — Step 2 (Control Plane). `vslice.CreateOrganization`
+  creates an Organization Resource, then separately grants a bootstrap
+  `RoleAssignment` — two non-atomic `resource.Repository.Create` calls
+  (Step 1's Repository deliberately never spans more than one aggregate per
+  transaction). A crash between the two would strand an org nobody can
+  administer. Accepted as a known gap for Step 2; real cross-aggregate
+  atomicity is expected to arrive with sagas once the Event Bus (Step 4)
+  exists. Initial category guess: Implementation detail.
+
+- **2026-07-19** — Step 2 (Control Plane), found during the mandatory
+  security-review pass. `internal/httpapi`'s generic action-invocation route
+  fetches the target resource (to resolve its Organization for policy
+  evaluation) before policy evaluation runs, so any authenticated caller can
+  distinguish "resource doesn't exist" (404) from "resource exists in
+  another tenant" (403, reached only after the existence/kind check passes)
+  for arbitrary UUIDs — a low-impact existence/kind oracle, not a content
+  leak. Not fixed: doing so would mean deviating from `API_STANDARDS.md`'s
+  documented distinct `RESOURCE_NOT_FOUND`/`POLICY_DENIED` codes, which is a
+  soft-frozen design doc. Initial category guess: Genuine architectural gap
+  if tenant-isolation requirements ever demand uniform 404s — would need a
+  Decision Log entry, not a silent handler change.
+
+- **2026-07-19** — Step 2 (Control Plane). `idempotency_keys` has no
+  TTL/expiry column or cleanup job — every Idempotency-Key ever presented is
+  retained forever. Fine at Vertical Slice volume; flagged before any real
+  production load. Initial category guess: Implementation detail.
+
+- **2026-07-19** — Step 2 (Control Plane). `resource.Metadata.CreatedBy`/
+  `OwnerID` are bare `uuid.UUID` fields, but D-012/D-017 frame the caller
+  space as "User or AI Agent" — an AI agent's `aiAgentId` is stored in a
+  field Step 1's own doc comments describe as "User or Team," with nothing
+  distinguishing which kind of identity actually created/owns a Resource.
+  Initial category guess: Genuine architectural gap, but low urgency — worth
+  a future Decision Log topic for Step 1's envelope rather than a change now.
+
+- **2026-07-19** — Step 2 (Control Plane). `policy.Engine`'s
+  `assignmentsForCaller` lists every `RoleAssignment` in an Organization and
+  filters client-side for the caller's subject, on every single Platform
+  Action invocation — no server-side filter on subject, no caching. The
+  pagination-drop correctness bug this entry originally also flagged is
+  fixed (see Resolved below); this remaining efficiency concern is harmless
+  at Vertical Slice scale. A cheap fix is available without a schema change:
+  `resource.Repository.List` already supports server-side filtering via
+  `ListOptions.LabelSelector` (JSONB containment) — `policy.GrantRoleAssignment`
+  would need to set a `subject` label at grant time. Initial category guess:
+  Implementation detail — revisit once real tenants can accumulate many
+  RoleAssignments.
+
+- **2026-07-19** — Step 2 (Control Plane), found during code review.
+  `internal/httpapi`'s Idempotency-Key handling (API Standards §5) does
+  Lookup-then-execute-then-Store with no atomic claim step: two concurrent
+  requests carrying the same key can both miss the Lookup and both execute
+  the underlying action before either Store call runs, so `CreateSecret`/
+  `CreateProject`/`DeployApplication` etc. can be double-executed under a
+  retry race. The Store's own unique constraint deduplicates the *stored
+  record* (the losing Store call is silently swallowed,
+  `idempotency/postgres/repository.go`), but not the double execution that
+  already happened. A correct fix needs an atomic claim-before-execute step
+  (e.g. an `INSERT ... ON CONFLICT` placeholder row the second concurrent
+  request detects and either waits on or reports as in-progress) — a real
+  interface and control-flow change, not a one-line fix, so deliberately not
+  rushed in Step 2. Initial category guess: Genuine architectural gap for the
+  Idempotency-Key contract's atomicity, worth resolving before any concurrent
+  production traffic reaches this path.
+
+- **2026-07-19** — Step 2 (Control Plane), found during code review. Seven
+  `internal/vslice/*.go` handlers (organization, project, environment,
+  application, database, configpack, secret) repeat an identical
+  `resource.CreateInput` boilerplate block (`ManagementMode`/`OwnerID`/
+  `CreatedBy`/`InitialStatus`), varying only `Kind`/`Name`/`OrganizationID`/
+  `Spec`. A shared constructor (e.g. `newPlatformManagedResource(kind, orgID,
+  name, subject, spec)`) would collapse this to one call site per handler.
+  Initial category guess: Implementation detail — cleanup candidate, no
+  behavior change, safe to defer past Step 2.
+
 ---
 
 ## Resolved
@@ -48,5 +178,109 @@
 _(triaged entries move here with their disposition: Bug / Implementation
 detail / Technology choice / Architectural gap → \[document, section\]
 if the last one)_
+
+- **2026-07-19** — Step 2 (Control Plane). Core Resource Model §2.1
+  documents that an Organization's `Metadata.OrganizationID` equals its own
+  `Metadata.ResourceID`, but Step 1's `resource.Repository.Create` always
+  generated `ResourceID` internally with no way to accept a caller-supplied
+  ID, so `vslice.CreateOrganization` couldn't satisfy that invariant and
+  passed a throwaway UUID for the required field instead. → **Bug, fixed**:
+  added an optional `CreateInput.ResourceID *uuid.UUID` (nil → generate as
+  before, every other kind unaffected) honored by both
+  `resource/postgres.Repository.Create` and the `resourcetest` fake;
+  `vslice.CreateOrganization` now pre-generates one ID and passes it as both
+  `ResourceID` and `OrganizationID`, so the invariant holds exactly as
+  documented instead of leaving an inert field. No Core Resource Model
+  change needed.
+
+- **2026-07-19** — Step 2 (Control Plane), found during the mandatory
+  code-review pass. `CancelOperation` could never succeed through the real
+  HTTP API: `GetOperation`'s response never exposed `resourceVersion`, so a
+  client had no way to construct a correct `If-Match` header, and the
+  dispatcher defaulted `ExpectedVersion` to 0 when the header was absent
+  while every Operation is created at `ResourceVersion=1` — the CAS always
+  mismatched. → **Bug, fixed**: `operationView` now includes
+  `resourceVersion`. `TestTracker_Cancel` had only exercised `Tracker.Cancel`
+  directly with the version already known, never the real HTTP flow, which
+  is why this wasn't caught earlier.
+
+- **2026-07-19** — Step 2 (Control Plane), found during the mandatory
+  code-review pass. `policy.matchScope`/`roleCanInvoke` never checked that an
+  invoked action's `Definition.TargetKinds` relates to a Resource-scoped
+  grant's actual resource kind, so — once any Resource-scope grant exists —
+  a narrow single-resource grant (e.g. Contributor on one Environment) could
+  authorize an unrelated, organization-wide creation action
+  (`invokeGenericHandler` only validated the URL resource's kind, not the
+  invoked action's own target kind). Not yet reachable via the current
+  bootstrap flow (nothing grants Resource-scope RoleAssignments today), but
+  a real gap in the authorization boundary itself. → **Bug, fixed**:
+  `invokeGenericHandler` now looks up the action Definition and rejects
+  (404 `ACTION_NOT_FOUND`) before dispatch if its `TargetKinds` doesn't
+  include the URL-resolved resource kind.
+
+- **2026-07-19** — Step 2 (Control Plane), found during the mandatory
+  code-review pass. Three `dispatcher.Invoke`/`invokeLongRunning` exit paths
+  skipped the Audit Log entirely, contradicting Control Plane Spec §6's
+  "every invocation is audited": an unregistered `actionType`, a
+  `policy.Engine.Evaluate` internal error, and an `operation.Tracker.Create`
+  failure after an already-approved policy decision. → **Bug, fixed**: all
+  three paths now append an audit record (`DecisionDeny`/`ErrorCode`
+  appropriately for the first two — the caller was never actually judged
+  allow/deny, so this fails closed rather than leaving no trace;
+  `DecisionAllow` with `ErrorCode: "INTERNAL"` for the third, matching how
+  `invokeSynchronous` already audits a Handler failure). `invokeLongRunning`'s
+  success-path audit call was also refactored to reuse the `appendAudit`
+  helper instead of hand-building an `audit.Record` inline, removing the
+  drift risk code review flagged between the two shapes.
+
+- **2026-07-19** — Step 2 (Control Plane), found during the mandatory
+  code-review pass. `assignmentsForCaller` fetched only the first page
+  (`PageSize: 500`) of an Organization's RoleAssignments and never followed
+  `ListResult.NextCursor` — a genuine correctness bug, not just a cost one:
+  past 500 RoleAssignments in one Organization, legitimate grants became
+  silently invisible to every `Evaluate` call, producing an incorrect
+  `POLICY_DENIED` with no error signal. → **Bug, fixed**: `assignmentsForCaller`
+  now loops until `NextCursor` is empty. The separate, still-open efficiency
+  concern (client-side subject filtering, no caching) is logged above under
+  Open observations.
+
+- **2026-07-19** — Step 2 (Control Plane), found during the mandatory
+  code-review pass. Two related error-mapping gaps, both stemming from
+  `CreateInput.ResourceID` making a primary-key collision reachable for the
+  first time (previously `ResourceID` was always internally generated, so
+  it never happened): (1) the `resourcetest` in-memory fake silently
+  overwrote an existing entry on a `ResourceID` collision instead of
+  erroring, unlike the real Postgres `resource_id PRIMARY KEY` constraint;
+  (2) `postgres.Repository`'s `isUniqueViolation` unconditionally mapped
+  every unique-constraint violation to `resource.ErrNameConflict`, so a
+  `ResourceID` collision would have been misreported as a name conflict. →
+  **Bug, fixed**: added `resource.ErrResourceIDConflict`; the fake now
+  checks for an existing entry before writing; the Postgres repository now
+  distinguishes the `resources_pkey` constraint from the
+  `resources_org_kind_name_active_idx` one via `pgErr.ConstraintName`.
+
+- **2026-07-19** — Step 2 (Control Plane), found by the mandatory
+  `/security-review` pass. The Idempotency-Key cache key
+  (`key, actionType, callerSubjectID, organizationID`) didn't include the
+  target resource — a caller holding a Resource-scope grant restricted to
+  one resource (no organization-wide grant) could reuse the same
+  Idempotency-Key against a *different* resource of the same actionType and
+  have the first resource's cached success replayed for the second, with
+  `policy.Engine.Evaluate` never invoked for the real request. This is
+  distinct from the still-open Idempotency-Key TOCTOU race logged above
+  (double-execution under concurrent retries) — this was a missing scoping
+  dimension on an otherwise-working cache, not a race. → **Bug, fixed**:
+  added `targetResourceID` to `idempotency.Store`'s interface, the Postgres
+  implementation, and the `idempotency_keys` table's primary key
+  (`uuid.Nil` for creation-style actions, matching
+  `dispatcher.InvokeRequest.TargetResourceID`'s existing convention).
+  Regression-tested in `internal/idempotency/postgres/repository_test.go`'s
+  `TestRepository_Lookup_DoesNotCrossTargetResource`. This is also the first
+  test coverage `internal/idempotency` has had — extracted the
+  testcontainers/migration bootstrap into a new shared `internal/dbtest`
+  package rather than duplicating it a third time (the exact trigger
+  condition `audit/postgres/testhelpers.go`'s own comment had named);
+  `audit/postgres` now uses the shared helper too, `resource/postgres`'s
+  own copy is left untouched (soft-frozen, Step 1).
 
 ---

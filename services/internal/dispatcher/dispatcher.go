@@ -1,0 +1,298 @@
+// Package dispatcher implements the Action API's orchestration: the call
+// flow from Control Plane Spec §3 tying together action.Registry,
+// policy.Engine, operation.Tracker, and audit.Repository for every Platform
+// Action invocation.
+package dispatcher
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/nexus-cloud-platform/nexus/internal/action"
+	"github.com/nexus-cloud-platform/nexus/internal/audit"
+	"github.com/nexus-cloud-platform/nexus/internal/eventbus"
+	"github.com/nexus-cloud-platform/nexus/internal/identity"
+	"github.com/nexus-cloud-platform/nexus/internal/operation"
+	"github.com/nexus-cloud-platform/nexus/internal/policy"
+	"github.com/nexus-cloud-platform/nexus/internal/resource"
+)
+
+// asyncHandlerTimeout bounds how long a long-running Handler's runAsync
+// goroutine may run before the Operation is forced to PhaseTimedOut. Every
+// Step 2 Handler is (fake-)synchronous and completes near-instantly; this
+// exists so a future genuinely-slow Handler (once a real owning service
+// exists) can't leave an Operation Running forever.
+const asyncHandlerTimeout = 5 * time.Minute
+
+// InvokeRequest is the Action API's normalized request, built by httpapi from
+// the incoming HTTP request.
+type InvokeRequest struct {
+	ActionType       string
+	Caller           identity.Identity
+	OrganizationID   uuid.UUID
+	TargetResourceID uuid.UUID // uuid.Nil for creation-style actions
+	ExpectedVersion  *int64    // from If-Match; nil if header absent
+	Input            []byte
+}
+
+// InvokeResult is the Action API's normalized response, translated by
+// httpapi into the API Standards §2 envelope (200 for Synchronous, 202
+// otherwise). ActionID is always populated, even when Invoke returns an
+// error, so httpapi can surface it as API Standards §3's error envelope
+// correlationId ("the actionId this request produced").
+type InvokeResult struct {
+	ActionID    uuid.UUID
+	Synchronous bool
+	Resource    *resource.Resource
+	OperationID *uuid.UUID
+	Phase       operation.Phase
+}
+
+// Dispatcher orchestrates one Platform Action invocation end to end.
+type Dispatcher struct {
+	actions  *action.Registry
+	policy   *policy.Engine
+	ops      *operation.Tracker
+	auditLog audit.Repository
+	events   eventbus.Publisher
+	logger   *slog.Logger
+}
+
+// New returns a Dispatcher wired to the given subsystems.
+func New(actions *action.Registry, pol *policy.Engine, ops *operation.Tracker, auditLog audit.Repository, events eventbus.Publisher, logger *slog.Logger) *Dispatcher {
+	return &Dispatcher{actions: actions, policy: pol, ops: ops, auditLog: auditLog, events: events, logger: logger}
+}
+
+// Invoke runs the Control Plane Spec §3 call flow:
+//
+//	Action API: validate actionType exists, validate input against schema
+//	Policy Engine: resolve (caller × role/AI-policy × target Resource scope)
+//	  -> deny: synchronous rejection, audited, done
+//	  -> allow: continue
+//	owning service (Handler): execute
+//	  -> completes immediately: Audit Log records result, synchronous response
+//	  -> is long-running: Operation Tracker creates an Operation,
+//	     synchronous response = Operation handle, Audit Log records the
+//	     invocation regardless
+func (d *Dispatcher) Invoke(ctx context.Context, req InvokeRequest) (InvokeResult, error) {
+	actionID := uuid.New()
+
+	def, ok := d.actions.Get(req.ActionType)
+	if !ok {
+		// No Definition exists to build a normal appendAudit call from (that's
+		// the point being audited), so this constructs the Record directly —
+		// Control Plane Spec §6 asks for every invocation to be traceable,
+		// including attempts against a nonexistent actionType (e.g. probing
+		// for privileged action names), not only invocations of real ones.
+		d.appendAuditRecord(ctx, audit.Record{
+			AuditID:           uuid.New(),
+			ActionID:          actionID,
+			ActionType:        req.ActionType,
+			CallerUserID:      req.Caller.UserID,
+			CallerAIAgentID:   req.Caller.AIAgentID,
+			OrganizationID:    req.OrganizationID,
+			TargetResourceIDs: nonNilTargets(req.TargetResourceID),
+			Decision:          audit.DecisionDeny,
+			MatchedRule:       "action not registered",
+			ErrorCode:         "ACTION_NOT_FOUND",
+			Timestamp:         time.Now().UTC(),
+		})
+		return InvokeResult{ActionID: actionID}, fmt.Errorf("%w: %s", ErrActionNotFound, req.ActionType)
+	}
+
+	if def.InputSchema != nil {
+		if err := def.InputSchema.Validate(req.Input); err != nil {
+			invalidErr := newInvalidInputError([]InvalidInputDetail{{Issue: err.Error()}})
+			d.appendAudit(ctx, actionID, def, req.Caller, req.OrganizationID, req.TargetResourceID, audit.DecisionDeny, "input validation failed", nil, "INVALID_INPUT")
+			return InvokeResult{ActionID: actionID}, invalidErr
+		}
+	}
+
+	decision, err := d.policy.Evaluate(ctx, req.Caller, def, req.OrganizationID, req.TargetResourceID)
+	if err != nil {
+		// A Policy Engine error (e.g. the underlying RoleAssignment list query
+		// failing) is not a deny — the caller was never actually evaluated —
+		// but the attempt must still be traceable (Control Plane Spec §6), and
+		// fails closed (audited as denied, not silently dropped) rather than
+		// leaving a caller's high-risk-action attempt with zero audit trail.
+		d.appendAudit(ctx, actionID, def, req.Caller, req.OrganizationID, req.TargetResourceID, audit.DecisionDeny, "policy evaluation error", nil, "INTERNAL")
+		return InvokeResult{ActionID: actionID}, err
+	}
+	if !decision.Allowed {
+		d.appendAudit(ctx, actionID, def, req.Caller, req.OrganizationID, req.TargetResourceID, audit.DecisionDeny, decision.Reason, nil, "POLICY_DENIED")
+		return InvokeResult{ActionID: actionID}, fmt.Errorf("%w: %s", ErrPolicyDenied, decision.Reason)
+	}
+
+	expectedVersion := int64(0)
+	if req.ExpectedVersion != nil {
+		expectedVersion = *req.ExpectedVersion
+	}
+
+	inv := action.Invocation{
+		ActionID:         actionID,
+		Caller:           req.Caller,
+		OrganizationID:   req.OrganizationID,
+		TargetResourceID: req.TargetResourceID,
+		ExpectedVersion:  expectedVersion,
+		Input:            req.Input,
+	}
+
+	if def.IsLongRunning {
+		return d.invokeLongRunning(ctx, def, inv, decision)
+	}
+	return d.invokeSynchronous(ctx, def, inv, decision, req)
+}
+
+func (d *Dispatcher) invokeSynchronous(ctx context.Context, def action.Definition, inv action.Invocation, decision policy.Decision, req InvokeRequest) (InvokeResult, error) {
+	result, err := def.Handler(ctx, inv)
+	if err != nil {
+		d.appendAudit(ctx, inv.ActionID, def, req.Caller, req.OrganizationID, req.TargetResourceID, audit.DecisionAllow, decision.MatchedRule, nil, errorCodeFor(err))
+		return InvokeResult{ActionID: inv.ActionID}, err
+	}
+
+	// For a creation action, req.TargetResourceID is uuid.Nil (there was no
+	// pre-existing target) — the audited target is the Resource the Handler
+	// just created, not the (absent) request target, so the Audit Log
+	// actually links to "what got created" per Control Plane Spec §6.
+	auditTargetID := req.TargetResourceID
+	if auditTargetID == uuid.Nil {
+		auditTargetID = result.Resource.Metadata.ResourceID
+	}
+	// CreateOrganization has no parent org (req.OrganizationID is uuid.Nil) —
+	// use the newly created Organization's own ResourceID as its audit
+	// record's OrganizationID too, so it's findable by "all audit records
+	// for org X" queries like every other action's record is.
+	auditOrgID := req.OrganizationID
+	if auditOrgID == uuid.Nil {
+		auditOrgID = result.Resource.Metadata.ResourceID
+	}
+	d.appendAudit(ctx, inv.ActionID, def, req.Caller, auditOrgID, auditTargetID, audit.DecisionAllow, decision.MatchedRule, nil, "")
+
+	res := result.Resource
+	return InvokeResult{ActionID: inv.ActionID, Synchronous: true, Resource: &res}, nil
+}
+
+func (d *Dispatcher) invokeLongRunning(ctx context.Context, def action.Definition, inv action.Invocation, decision policy.Decision) (InvokeResult, error) {
+	op, err := d.ops.Create(ctx, operation.CreateInput{
+		OrganizationID:    inv.OrganizationID,
+		ActionType:        def.ActionType,
+		ActionID:          inv.ActionID,
+		TargetResourceIDs: nonNilTargets(inv.TargetResourceID),
+		Cancellable:       def.IsCancellable,
+		CreatedBy:         inv.Caller.SubjectID(),
+	})
+	if err != nil {
+		// The Policy Engine already returned Allow at this point — an
+		// operation-creation failure is an execution failure, not a policy
+		// outcome, but it must still be audited (Control Plane Spec §6:
+		// "Audit Log records the invocation regardless"), the same way
+		// invokeSynchronous audits a Handler failure below.
+		d.appendAudit(ctx, inv.ActionID, def, inv.Caller, inv.OrganizationID, inv.TargetResourceID, audit.DecisionAllow, decision.MatchedRule, nil, "INTERNAL")
+		return InvokeResult{ActionID: inv.ActionID}, fmt.Errorf("create operation: %w", err)
+	}
+	opID := op.Metadata.ResourceID
+	inv.OperationID = &opID
+
+	d.appendAudit(ctx, inv.ActionID, def, inv.Caller, inv.OrganizationID, inv.TargetResourceID, audit.DecisionAllow, decision.MatchedRule, &opID, "")
+
+	go d.runAsync(def, inv, opID, op.Metadata.ResourceVersion)
+
+	return InvokeResult{ActionID: inv.ActionID, Synchronous: false, OperationID: &opID, Phase: op.Status.Phase}, nil
+}
+
+// runAsync executes a long-running Handler and completes the Operation it
+// tracks. Every Step 2 Handler is (fake-)synchronous — it does its work and
+// returns before this goroutine even schedules — but the code path is real:
+// a future genuinely-async Handler (once a real owning service exists, e.g.
+// Deployment Engine, Step 8) drops in here with no Dispatcher change.
+func (d *Dispatcher) runAsync(def action.Definition, inv action.Invocation, opID uuid.UUID, opVersion int64) {
+	defer func() {
+		if r := recover(); r != nil {
+			d.logger.Error("action handler panicked", "actionType", def.ActionType, "operationId", opID, "panic", r)
+			if _, err := d.ops.Fail(context.Background(), opID, opVersion, fmt.Errorf("handler panicked: %v", r)); err != nil {
+				d.logger.Error("failed to mark operation failed after panic", "operationId", opID, "error", err)
+			}
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), asyncHandlerTimeout)
+	defer cancel()
+
+	result, err := def.Handler(ctx, inv)
+
+	evt := eventbus.Event{Type: "OperationUpdated", OperationID: &opID, OccurredAt: time.Now().UTC()}
+
+	if err != nil {
+		if _, failErr := d.ops.Fail(ctx, opID, opVersion, err); failErr != nil {
+			d.logger.Error("failed to mark operation failed", "operationId", opID, "error", failErr)
+		}
+		_ = d.events.Publish(ctx, evt)
+		return
+	}
+
+	var resultRaw []byte
+	if result.OperationOutcome != nil {
+		resultRaw = result.OperationOutcome.Result
+	}
+	if _, err := d.ops.Complete(ctx, opID, opVersion, resultRaw); err != nil {
+		d.logger.Error("failed to mark operation succeeded", "operationId", opID, "error", err)
+	}
+	_ = d.events.Publish(ctx, evt)
+}
+
+func nonNilTargets(id uuid.UUID) []uuid.UUID {
+	if id == uuid.Nil {
+		return nil
+	}
+	return []uuid.UUID{id}
+}
+
+func (d *Dispatcher) appendAudit(ctx context.Context, actionID uuid.UUID, def action.Definition, caller identity.Identity, organizationID, targetResourceID uuid.UUID, decision audit.Decision, matchedRule string, operationID *uuid.UUID, errorCode string) {
+	d.appendAuditRecord(ctx, audit.Record{
+		AuditID:           uuid.New(),
+		ActionID:          actionID,
+		ActionType:        def.ActionType,
+		ActionVersion:     def.Version,
+		CallerUserID:      caller.UserID,
+		CallerAIAgentID:   caller.AIAgentID,
+		OrganizationID:    organizationID,
+		TargetResourceIDs: nonNilTargets(targetResourceID),
+		Decision:          decision,
+		MatchedRule:       matchedRule,
+		OperationID:       operationID,
+		ErrorCode:         errorCode,
+		Timestamp:         time.Now().UTC(),
+	})
+}
+
+func (d *Dispatcher) appendAuditRecord(ctx context.Context, rec audit.Record) {
+	if err := d.auditLog.Append(ctx, rec); err != nil {
+		d.logger.Error("failed to append audit record", "actionId", rec.ActionID, "error", err)
+	}
+}
+
+// errorCodeFor maps a Handler error to the API Standards §3 error code it
+// will surface as, for the audit record's ErrorCode field. httpapi's own
+// error-mapping table (internal/httpapi/errors.go) is the source of truth
+// for the actual HTTP response; this is a best-effort label for audit
+// readability only.
+func errorCodeFor(err error) string {
+	var verErr *resource.ErrVersionConflict
+	switch {
+	case errors.Is(err, resource.ErrNotFound):
+		return "RESOURCE_NOT_FOUND"
+	case errors.As(err, &verErr):
+		return "RESOURCE_VERSION_CONFLICT"
+	case errors.Is(err, resource.ErrInvalidInput):
+		return "INVALID_INPUT"
+	case errors.Is(err, operation.ErrNotCancellable), errors.Is(err, operation.ErrAlreadyTerminal):
+		return "ACTION_NOT_CANCELLABLE"
+	default:
+		return "INTERNAL"
+	}
+}

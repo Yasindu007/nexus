@@ -1,0 +1,91 @@
+// Command controlplane runs the Platform Control Plane's HTTP surface: the
+// Action API, Policy Engine, Operation Tracker, and Audit Log (Control Plane
+// Spec §1). This is the first cmd/ entrypoint in this repo.
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/nexus-cloud-platform/nexus/internal/action"
+	auditpg "github.com/nexus-cloud-platform/nexus/internal/audit/postgres"
+	"github.com/nexus-cloud-platform/nexus/internal/cpactions"
+	"github.com/nexus-cloud-platform/nexus/internal/dispatcher"
+	"github.com/nexus-cloud-platform/nexus/internal/eventbus"
+	"github.com/nexus-cloud-platform/nexus/internal/httpapi"
+	idempotencypg "github.com/nexus-cloud-platform/nexus/internal/idempotency/postgres"
+	"github.com/nexus-cloud-platform/nexus/internal/identity"
+	"github.com/nexus-cloud-platform/nexus/internal/operation"
+	"github.com/nexus-cloud-platform/nexus/internal/policy"
+	"github.com/nexus-cloud-platform/nexus/internal/resource/postgres"
+	"github.com/nexus-cloud-platform/nexus/internal/vslice"
+)
+
+func getenv(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
+	dsn := getenv("DSN", "postgres://nexus:nexus@localhost:55432/nexus?sslmode=disable")
+	addr := getenv("NEXUS_HTTP_ADDR", ":8080")
+	insecureDevAuth := os.Getenv("NEXUS_INSECURE_DEV_AUTH") == "true"
+
+	// SECURITY: no silent insecure default. Until a real D-017-backed
+	// identity.Resolver exists, the only way to run this binary at all is to
+	// explicitly opt into the dev-mode bypass — see identity.InsecureDevResolver's
+	// doc comment.
+	if !insecureDevAuth {
+		logger.Error("refusing to start: no identity.Resolver configured and NEXUS_INSECURE_DEV_AUTH is not \"true\"")
+		os.Exit(1)
+	}
+	var idResolver identity.Resolver = identity.InsecureDevResolver{}
+	logger.Warn("running with identity.InsecureDevResolver — authentication is completely bypassed; never use this outside development")
+
+	ctx := context.Background()
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		logger.Error("failed to connect to postgres", "error", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	resources := postgres.New(pool)
+	auditLog := auditpg.New(pool)
+	idemStore := idempotencypg.New(pool)
+
+	reg := action.NewRegistry()
+	ops := operation.NewTracker(resources)
+
+	if err := cpactions.RegisterAll(reg, ops); err != nil {
+		logger.Error("failed to register control-plane-native actions", "error", err)
+		os.Exit(1)
+	}
+	if err := vslice.RegisterAll(reg, resources); err != nil {
+		logger.Error("failed to register vertical slice actions", "error", err)
+		os.Exit(1)
+	}
+
+	polEngine := policy.NewEngine(resources)
+	events := eventbus.NoopPublisher{}
+	disp := dispatcher.New(reg, polEngine, ops, auditLog, events, logger)
+
+	server := httpapi.NewServer(disp, reg, ops, polEngine, resources, idResolver, idemStore, logger)
+
+	httpServer := &http.Server{Addr: addr, Handler: server.Mux()}
+	logger.Info("starting controlplane HTTP server", "addr", addr)
+	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Error("http server exited", "error", err)
+		os.Exit(1)
+	}
+}

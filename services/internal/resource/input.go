@@ -13,7 +13,16 @@ import (
 // field a caller could set here to violate §2.1's "system-only" rule, because
 // the field doesn't exist on this type.
 type CreateInput struct {
-	Kind           Kind
+	Kind Kind
+
+	// ResourceID lets a caller pre-generate the identity a Resource will be
+	// created with — nil means "generate one," the default for every kind.
+	// This exists solely for self-referential kinds where §2.1 requires
+	// OrganizationID to equal the Resource's own ResourceID (e.g.
+	// Organization) — the caller can't know a Repository-generated ID before
+	// Create returns, so it must supply one instead. Every other kind should
+	// leave this nil.
+	ResourceID     *uuid.UUID
 	OrganizationID uuid.UUID
 	Name           string
 	Labels         map[string]string
