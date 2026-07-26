@@ -44,6 +44,9 @@ func (r *Repository) Create(ctx context.Context, in resource.CreateInput) (resou
 
 	now := time.Now().UTC()
 	id := uuid.New()
+	if in.ResourceID != nil {
+		id = *in.ResourceID
+	}
 
 	labels, err := marshalMap(in.Labels)
 	if err != nil {
@@ -67,6 +70,9 @@ func (r *Repository) Create(ctx context.Context, in resource.CreateInput) (resou
 
 	res, err := scanResource(row)
 	if err != nil {
+		if isPrimaryKeyViolation(err) {
+			return resource.Resource{}, resource.ErrResourceIDConflict
+		}
 		if isUniqueViolation(err) {
 			return resource.Resource{}, resource.ErrNameConflict
 		}
@@ -283,4 +289,15 @@ func (r *Repository) disambiguateVersionConflict(ctx context.Context, id uuid.UU
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolationCode
+}
+
+// isPrimaryKeyViolation reports whether err is a unique-violation on the
+// resources table's own resource_id PRIMARY KEY, as opposed to the
+// (organization_id, kind, name) index — distinguished so a caller-supplied
+// CreateInput.ResourceID collision (self-referential kinds, e.g.
+// Organization) is reported as resource.ErrResourceIDConflict, not the
+// misleading resource.ErrNameConflict.
+func isPrimaryKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == uniqueViolationCode && pgErr.ConstraintName == "resources_pkey"
 }

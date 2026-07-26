@@ -12,6 +12,7 @@ package resourcetest
 
 import (
 	"context"
+	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -56,9 +57,7 @@ func cloneMap(m map[string]string) map[string]string {
 		return nil
 	}
 	out := make(map[string]string, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
+	maps.Copy(out, m)
 	return out
 }
 
@@ -90,9 +89,20 @@ func (r *Repository) Create(ctx context.Context, in resource.CreateInput) (resou
 	}
 
 	now := time.Now().UTC()
+	id := uuid.New()
+	if in.ResourceID != nil {
+		id = *in.ResourceID
+		// Mirror the real Postgres repository's resource_id PRIMARY KEY
+		// constraint: a caller-supplied ID that already exists must error,
+		// not silently overwrite the prior resource, so tests built against
+		// this fake see the same behavior a real collision would produce.
+		if _, exists := r.items[id]; exists {
+			return resource.Resource{}, resource.ErrResourceIDConflict
+		}
+	}
 	res := resource.Resource{
 		Metadata: resource.Metadata{
-			ResourceID:      uuid.New(),
+			ResourceID:      id,
 			Kind:            in.Kind,
 			OrganizationID:  in.OrganizationID,
 			Name:            in.Name,

@@ -23,6 +23,12 @@ var ErrInvalidInput = errors.New("resource: invalid input")
 // rather than resolved by inventing a field the binding spec doesn't have.
 var ErrNameConflict = errors.New("resource: name conflict")
 
+// ErrResourceIDConflict indicates a caller-supplied CreateInput.ResourceID
+// (used only by self-referential kinds, e.g. Organization) collides with an
+// existing Resource's ID — distinct from ErrNameConflict, which is about the
+// (OrganizationID, Kind, Name) index, not the primary key.
+var ErrResourceIDConflict = errors.New("resource: resourceId conflict")
+
 // ErrImmutableFieldChanged indicates an attempt to change a field §8 marks
 // immutable after creation. CreateInput/UpdateInput's shapes already make
 // this structurally impossible for Metadata's own immutable fields; this

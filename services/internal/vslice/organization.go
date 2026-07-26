@@ -33,21 +33,10 @@ func (in createOrganizationInput) Validate() error {
 // policy-permitted for any authenticated human caller in the first place).
 //
 // Core Resource Model §2.1 documents that, for an Organization Resource,
-// Metadata.OrganizationID equals its own Metadata.ResourceID. Step 1's
-// Repository.Create has no way to honor that: it always generates
-// ResourceID internally and never accepts a caller-supplied one, so there is
-// no value this handler could pass as OrganizationID that's guaranteed to
-// equal the ResourceID Create assigns. Rather than work around this with a
-// raw SQL write bypassing the Repository (which internal/resource/postgres's
-// package doc comment specifically rules out), this handler passes a
-// throwaway UUID for the required field and treats the created Resource's
-// own ResourceID as the organization's real identity everywhere else
-// (RoleAssignment's OrganizationID, the value returned to and then reused by
-// the caller for CreateProject etc.) — exactly what an API caller naturally
-// does by capturing the response's resourceId. The self-reference field
-// itself is left inert. Log-implementation-note candidate: Resource Manager
-// (Step 5) should resolve this properly, e.g. by extending Repository.Create
-// to accept an optional pre-generated ID for self-referential kinds.
+// Metadata.OrganizationID equals its own Metadata.ResourceID. This handler
+// pre-generates that shared ID and passes it as both CreateInput.ResourceID
+// and CreateInput.OrganizationID, so the invariant holds exactly as
+// documented — no throwaway/inert field.
 func CreateOrganization(repo resource.Repository) action.Handler {
 	return func(ctx context.Context, inv action.Invocation) (action.HandlerResult, error) {
 		var in createOrganizationInput
@@ -56,9 +45,11 @@ func CreateOrganization(repo resource.Repository) action.Handler {
 		}
 
 		subject := inv.Caller.SubjectID()
+		orgSelfID := uuid.New()
 		created, err := repo.Create(ctx, resource.CreateInput{
 			Kind:           OrganizationKind,
-			OrganizationID: uuid.New(), // see doc comment above
+			ResourceID:     &orgSelfID,
+			OrganizationID: orgSelfID,
 			Name:           in.Name,
 			ManagementMode: resource.ManagementModePlatformManaged,
 			OwnerID:        subject,
