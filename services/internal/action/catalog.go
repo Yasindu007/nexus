@@ -22,20 +22,25 @@ var ErrUnknownAction = errors.New("action: unknown action type")
 // its role is discovery and metadata lookup, not just registration).
 //
 // This remains deliberately not persisted. Control Plane Spec §2.2 names a
-// persisted, versioned, remotely-self-registering Action Registry as a
-// "future candidate, not built now" — but as of Step 3, nothing in the
-// Design tier ties that to a concrete trigger: NEXUS stays a single
-// deployable (cmd/controlplane) through the Vertical Slice milestone, so
-// there is no second process that would need to self-register into a shared
-// catalog remotely, and Action Definition versioning (API Standards §8,
-// Control Plane Spec §5) is already handled by giving an incompatible
-// version its own actionType string (e.g. "DeployApplication.v2") — an
-// ordinary map key, not a second lookup axis. Population happens entirely at
-// process startup in cmd/controlplane/main.go via cpactions.RegisterAll and
-// vslice.RegisterAll — those two calls are the only intended callers of
-// Register, kept that way deliberately (no init() self-registration) so the
-// set of invocable actions stays a closed, auditable list rather than a side
-// effect of which packages happen to be imported.
+// future "Action Registry" subsystem as a "future candidate, not built
+// now" that would "formaliz[e] registration/discovery as explicit metadata
+// management" — it does not itself specify persistence, versioning, or
+// remote self-registration; those are just plausible shapes such a
+// subsystem might eventually take. As of Step 3, every registered service
+// (cmd/controlplane) still runs as a single process, so there is no second
+// deployable that would need to self-register into a shared catalog
+// remotely yet; this is an observation about the current repository, not a
+// documented topology commitment, and should be revisited if/when a later
+// step introduces its own deployable. Action Definition versioning (API
+// Standards §8, Control Plane Spec §5) is already handled today by giving
+// an incompatible version its own actionType string (e.g.
+// "DeployApplication.v2") — an ordinary map key, not a second lookup axis.
+// Population happens entirely at process startup in
+// cmd/controlplane/main.go via cpactions.RegisterAll and vslice.RegisterAll
+// — those two calls are the only intended callers of Register, kept that
+// way deliberately (no init() self-registration) so the set of invocable
+// actions stays a closed, auditable list rather than a side effect of which
+// packages happen to be imported.
 type Catalog struct {
 	mu   sync.RWMutex
 	defs map[string]Definition
