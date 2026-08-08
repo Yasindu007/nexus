@@ -113,6 +113,17 @@ func (d *Dispatcher) Invoke(ctx context.Context, req InvokeRequest) (InvokeResul
 		}
 	}
 
+	// A mutating action targeting an existing Resource must supply If-Match
+	// (API Standards §4) — reject explicitly here rather than defaulting to
+	// ExpectedVersion 0 below, which would silently fail CAS against any
+	// real resource instead of reporting the actual problem (code-review
+	// finding). Creation actions (TargetResourceID == uuid.Nil) and Queries
+	// never CAS, so neither needs a version at all.
+	if req.TargetResourceID != uuid.Nil && !def.IsQuery && req.ExpectedVersion == nil {
+		d.appendAudit(ctx, actionID, def, req.Caller, req.OrganizationID, req.TargetResourceID, audit.DecisionDeny, "If-Match header required", nil, "RESOURCE_VERSION_CONFLICT")
+		return InvokeResult{ActionID: actionID}, fmt.Errorf("%w: %s requires If-Match against an existing resource", ErrPreconditionRequired, req.ActionType)
+	}
+
 	decision, err := d.policy.Evaluate(ctx, req.Caller, def, req.OrganizationID, req.TargetResourceID)
 	if err != nil {
 		// A Policy Engine error (e.g. the underlying RoleAssignment list query

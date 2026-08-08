@@ -175,6 +175,62 @@ func TestInvoke_PolicyDenied(t *testing.T) {
 	}
 }
 
+// TestInvoke_MutatingActionOnExistingResource_RequiresIfMatch is the
+// regression test for the code-review finding that omitting If-Match
+// against an existing-resource mutation used to silently default
+// ExpectedVersion to 0, guaranteeing a confusing RESOURCE_VERSION_CONFLICT
+// against any real resource (created at version 1) instead of a clear
+// "the header is required" error. This is checked before policy
+// evaluation, so it must fail the same way regardless of whether the
+// caller would otherwise have been allowed.
+func TestInvoke_MutatingActionOnExistingResource_RequiresIfMatch(t *testing.T) {
+	disp, _, reg, auditRepo := newTestDispatcher(t)
+	if err := reg.Register(action.Definition{
+		ActionType: "TestMutation", RiskTier: action.RiskTierLow, AIPolicy: action.AIPolicyAutoAllowed, Handler: syncEchoHandler(),
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	_, err := disp.Invoke(context.Background(), InvokeRequest{
+		ActionType: "TestMutation", Caller: humanCaller(), OrganizationID: uuid.New(), TargetResourceID: uuid.New(), Input: []byte(`{"name":"x"}`),
+	})
+	if !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("got %v, want ErrPreconditionRequired", err)
+	}
+	if len(auditRepo.records) != 1 || auditRepo.records[0].Decision != audit.DecisionDeny {
+		t.Fatalf("expected 1 deny audit record, got %+v", auditRepo.records)
+	}
+}
+
+// TestInvoke_QueryActionOnExistingResource_NoIfMatchRequired confirms the
+// If-Match requirement doesn't over-reach: a Query action targeting an
+// existing resource never CASes, so it must not be rejected for lacking
+// ExpectedVersion.
+func TestInvoke_QueryActionOnExistingResource_NoIfMatchRequired(t *testing.T) {
+	disp, repo, reg, _ := newTestDispatcher(t)
+	if err := reg.Register(action.Definition{
+		ActionType: "TestQuery", RiskTier: action.RiskTierLow, AIPolicy: action.AIPolicyAutoAllowed, IsQuery: true, Handler: syncEchoHandler(),
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	caller := humanCaller()
+	orgID := uuid.New()
+	if _, err := policy.GrantRoleAssignment(context.Background(), repo, orgID, caller, policy.RoleViewer, policy.ScopeOrganization, orgID); err != nil {
+		t.Fatalf("GrantRoleAssignment: %v", err)
+	}
+
+	_, err := disp.Invoke(context.Background(), InvokeRequest{
+		ActionType: "TestQuery", Caller: caller, OrganizationID: orgID, TargetResourceID: uuid.New(), Input: []byte(`{"name":"x"}`),
+	})
+	if errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("Query action incorrectly required If-Match: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+}
+
 func TestInvoke_Synchronous_Success(t *testing.T) {
 	disp, repo, reg, auditRepo := newTestDispatcher(t)
 	if err := reg.Register(action.Definition{

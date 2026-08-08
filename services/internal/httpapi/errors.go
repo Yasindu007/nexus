@@ -36,6 +36,13 @@ func mapError(err error) (status int, code string, details []errorDetail) {
 		return http.StatusNotFound, "RESOURCE_NOT_FOUND", nil
 	case errors.As(err, &verErr):
 		return http.StatusConflict, "RESOURCE_VERSION_CONFLICT", nil
+	case errors.Is(err, dispatcher.ErrPreconditionRequired):
+		// Same wire code as an actual version mismatch above — API
+		// Standards names no separate code for "no version supplied" vs.
+		// "wrong version supplied", and the client's correct remediation
+		// (re-read, retry with the current resourceVersion) is identical
+		// either way.
+		return http.StatusConflict, "RESOURCE_VERSION_CONFLICT", nil
 	case errors.Is(err, operation.ErrNotCancellable), errors.Is(err, operation.ErrAlreadyTerminal):
 		return http.StatusUnprocessableEntity, "ACTION_NOT_CANCELLABLE", nil
 	default:
