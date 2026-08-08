@@ -283,4 +283,86 @@ if the last one)_
   `audit/postgres` now uses the shared helper too, `resource/postgres`'s
   own copy is left untouched (soft-frozen, Step 1).
 
+- **2026-08-09** — Step 2 (Control Plane), found by CodeRabbit's automated
+  review on PR #13 (posted after merge, never triaged until now).
+  `policy.matchScope` returned `ok=false` both when no RoleAssignment
+  existed at a given scope *and* when one existed but didn't grant the
+  invoked action — `Engine.Evaluate` couldn't tell the two apart, so a
+  Resource-scope grant that existed but denied (e.g. Viewer, insufficient
+  for a mutation) incorrectly fell through to a broader Organization-scope
+  grant that allowed it, backwards from Core Resource Model §7's "most
+  specific explicit grant found... broader scopes don't override a more
+  specific grant." → **Bug, fixed**: `matchScope` now returns a `matched`
+  bool distinguishing "no assignment at this scope" from "an assignment
+  exists but doesn't grant this action"; `Evaluate` treats `matched=true`
+  as authoritative regardless of `Allowed`, never falling through in that
+  case. Regression-tested in `engine_test.go`'s
+  `TestEngine_ResourceScopeDenyIsAuthoritative`.
+
+- **2026-08-09** — Step 2 (Control Plane), found by the same CodeRabbit
+  pass. `policy.findAssignment` (used by `GrantRoleAssignment`'s idempotent
+  re-grant path) only read the first 500 RoleAssignments and never followed
+  `NextCursor` — the same class of bug already fixed in
+  `assignmentsForCaller`, but a distinct function that didn't get the same
+  fix. → **Bug, fixed**: `findAssignment` now loops until `NextCursor` is
+  empty, matching `assignmentsForCaller`'s pattern. Regression-tested in
+  the new `bootstrap_test.go`'s `TestFindAssignment_FollowsPagination`.
+
+- **2026-08-09** — Step 2 (Control Plane), found by the same CodeRabbit
+  pass. `dispatcher.Invoke` defaulted `expectedVersion` to `0` whenever
+  `req.ExpectedVersion` was nil (no `If-Match` header), for every action —
+  since every real Resource is created at version 1, this guaranteed
+  `RESOURCE_VERSION_CONFLICT` for any version-less mutation against an
+  existing resource, a confusing error that looks like a genuine concurrent
+  write rather than the actual problem (the header was never sent). →
+  **Bug, fixed**: `Invoke` now explicitly rejects (before Policy Engine
+  evaluation) a mutating, non-Query action with a non-nil
+  `TargetResourceID` and no `ExpectedVersion`, returning the new
+  `dispatcher.ErrPreconditionRequired` (mapped to the same `409
+  RESOURCE_VERSION_CONFLICT` wire code, since the client's correct
+  remediation is identical either way). Creation actions and Queries are
+  unaffected. Regression-tested in `dispatcher_test.go`'s
+  `TestInvoke_MutatingActionOnExistingResource_RequiresIfMatch` and
+  `TestInvoke_QueryActionOnExistingResource_NoIfMatchRequired`.
+
+- **2026-08-09** — Step 2 (Control Plane), found by the same CodeRabbit
+  pass. `cmd/controlplane/main.go` never called `pool.Ping` before serving
+  traffic (`pgxpool.New` only validates the DSN, it doesn't dial), so the
+  server could start and accept HTTP requests against a Postgres instance
+  it had never confirmed was reachable; `http.Server` also had no
+  `ReadHeaderTimeout`/`ReadTimeout`/`WriteTimeout`/`IdleTimeout`, so a slow
+  or stalled client could hold a connection open indefinitely. → **Bug,
+  fixed**: added a bounded (`10s`) `pool.Ping` at startup that exits
+  non-zero on failure, and set all four `http.Server` timeouts. Verified
+  manually: a real Postgres starts and serves correctly; an unreachable
+  DSN fails fast with a clear log line instead of starting silently broken.
+  No automated test exists for `cmd/controlplane` (consistent with the
+  rest of this package, which also has none).
+
+- **2026-08-09** — Step 2 (Control Plane), found by the same CodeRabbit
+  pass. `resource.CreateInput.Validate` never rejected a non-nil
+  `ResourceID` pointer that pointed at `uuid.Nil` — that value is reserved
+  elsewhere as the "no target" sentinel (e.g.
+  `dispatcher.InvokeRequest.TargetResourceID`), so persisting it verbatim
+  as a real Resource's own ID would have collided with that sentinel,
+  breaking target/idempotency-key scoping for that resource. → **Bug,
+  fixed**: `Validate` now rejects a non-nil pointer to `uuid.Nil`
+  explicitly. Regression-tested in `envelope_test.go`'s
+  `TestCreateInput_Validate` (new "resourceId points at uuid.Nil" case).
+
+- **2026-08-09** — Step 2 (Control Plane). Three further CodeRabbit
+  findings on PR #13 were investigated and found to already be deliberate,
+  self-documented Step-2 deferrals rather than hidden gaps: `vslice.
+  environment.go`'s `CreateEnvironment` not validating `ProjectID`
+  exists/belongs to the same org (deferred to Resource Manager, Step 5, per
+  the handler's own doc comment); `vslice.secret.go`'s `CreateSecret`
+  storing the plaintext value unencrypted (deferred to Configuration &
+  Secrets Service, Step 7, per the handler's own doc comment, which also
+  calls for a mandatory security-review pass there); and the audit log
+  having no DB-level immutability enforcement (blocked on a non-owning
+  application role that doesn't exist yet, per the migration's own
+  comment). No code change made for these three; noted here so they're not
+  mistaken for newly-discovered gaps if CodeRabbit (or anyone) re-flags
+  them later.
+
 ---
