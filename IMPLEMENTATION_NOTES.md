@@ -171,6 +171,56 @@
   Initial category guess: Implementation detail — cleanup candidate, no
   behavior change, safe to defer past Step 2.
 
+- **2026-08-09** — Step 4 (Event Bus). `eventbus/postgres.EventBus.Publish`
+  is called as a separate statement after `operation.Tracker.Complete`/`Fail`
+  already committed (`dispatcher.go`'s `runAsync`), not inside the same
+  transaction as the mutation that caused the event. A crash in the window
+  between the two would leave the Operation in a terminal phase with no
+  corresponding event ever published — the log has no record something
+  happened. Fixing this needs a shared `pgx.Tx` threaded through
+  `operation.Tracker`/`resource.Repository` into `Publisher.Publish`, which
+  is Resource-Manager-shaped work (Step 5), not an Event Bus mechanism
+  change. Initial category guess: Genuine architectural gap (true
+  transactional-outbox coupling), but expected to be resolved by Step 5's
+  design rather than a Step 4 fix.
+
+- **2026-08-09** — Step 4 (Event Bus). `dispatcher.invokeSynchronous` never
+  publishes any event — only the long-running path
+  (`invokeLongRunning`/`runAsync`) does, and only ever the single hardcoded
+  `"OperationUpdated"` event type. System Architecture §8 Runtime Invariant
+  3 ("every state-changing mutation emits at least one event") is therefore
+  currently violated for every synchronous Platform Action. Wiring
+  per-action-type domain events (D-008's past-tense naming convention,
+  e.g. `ApplicationCreated`) is catalog-shaped work belonging to each
+  action's owning service in Steps 5+, not Step 4's bus-mechanism scope.
+  Initial category guess: Implementation detail — expected to close
+  gradually as each owning service (Resource Manager, Configuration &
+  Secrets, etc.) registers its own actions with real event emission, not a
+  single fix.
+
+- **2026-08-09** — Step 4 (Event Bus), found during the mandatory
+  `/code-review` pass. `eventbus/postgres.Consumer`'s cursor
+  (`event_consumer_cursors.last_sequence`) is a single scalar per consumer
+  group, not per-event gap-tracking: `Ack(ev)` sets the cursor to
+  `ev.Sequence` (floored at its current value via `GREATEST`, so it can't
+  move backward), which means acking a later event before an earlier one
+  from the same `Fetch` batch is resolved silently skips the earlier one —
+  it can never be redelivered once the cursor passes it. The same applies
+  when a later event is dead-lettered (`Fail` advances the cursor past it):
+  an earlier, still-unresolved event in the same batch is skipped too.
+  Documented as a caller obligation on `eventbus.Consumer`'s doc comments
+  (resolve events in ascending `Sequence` order) and in the
+  `event_consumer_cursors` migration comment, rather than enforced by the
+  API. A full fix needs real per-event gap-tracking (e.g. a bitmap/set of
+  specifically-acked sequences beyond the contiguous cursor, similar to how
+  a production message broker tracks in-flight/unacked messages per
+  partition) — no real consumer exists yet (Resource Manager, Step 5, is
+  the first), so building that now would be speculative. Initial category
+  guess: Genuine architectural gap in the Consumer contract's robustness,
+  worth resolving — likely by Step 5, once a real consumer's actual usage
+  pattern (single-event-at-a-time vs. genuinely concurrent batches) is
+  known — rather than guessing the right shape now.
+
 ---
 
 ## Resolved

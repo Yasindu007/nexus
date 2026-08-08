@@ -61,6 +61,24 @@ func (f *fakeAuditRepo) ListByOperationID(ctx context.Context, operationID uuid.
 	return out, nil
 }
 
+// fakeEventPublisher records the Events Dispatcher publishes on a channel, so
+// a test can wait for one without racing runAsync's goroutine (Publish runs
+// after operation.Tracker.Complete/Fail, in the same goroutine — polling
+// Operation phase instead would leave a window where phase is already
+// terminal but Publish hasn't run yet).
+type fakeEventPublisher struct {
+	events chan eventbus.Event
+}
+
+func newFakeEventPublisher() *fakeEventPublisher {
+	return &fakeEventPublisher{events: make(chan eventbus.Event, 1)}
+}
+
+func (f *fakeEventPublisher) Publish(ctx context.Context, ev eventbus.Event) error {
+	f.events <- ev
+	return nil
+}
+
 type testInput struct {
 	Name string `json:"name"`
 }
@@ -267,6 +285,57 @@ func TestInvoke_LongRunning_CompletesAsynchronously(t *testing.T) {
 	found, _ := auditRepo.ListByOperationID(context.Background(), *result.OperationID)
 	if len(found) != 1 {
 		t.Fatalf("expected 1 audit record linked to the operation, got %d", len(found))
+	}
+}
+
+// TestInvoke_LongRunning_PublishesEventWithAggregateID is the regression test
+// for the eventbus.Event.OperationID -> AggregateID rename (Step 4): the
+// Event published on Operation completion must carry the Operation's own
+// ResourceID as AggregateID, matching System Architecture §7.1's
+// ordered-per-aggregate requirement.
+func TestInvoke_LongRunning_PublishesEventWithAggregateID(t *testing.T) {
+	repo := resourcetest.New()
+	reg := action.NewCatalog()
+	pol := policy.NewEngine(repo)
+	ops := operation.NewTracker(repo)
+	auditRepo := &fakeAuditRepo{}
+	events := newFakeEventPublisher()
+	logger := slog.New(slog.DiscardHandler)
+	disp := New(reg, pol, ops, auditRepo, events, logger)
+
+	if err := reg.Register(action.Definition{
+		ActionType: "DeployApplication", RiskTier: action.RiskTierLow, AIPolicy: action.AIPolicyAutoAllowed,
+		IsLongRunning: true, IsCancellable: true, Handler: longRunningHandler(true),
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	caller := humanCaller()
+	orgID := uuid.New()
+	if _, err := policy.GrantRoleAssignment(context.Background(), repo, orgID, caller, policy.RoleOrganizationOwner, policy.ScopeOrganization, orgID); err != nil {
+		t.Fatalf("GrantRoleAssignment: %v", err)
+	}
+
+	result, err := disp.Invoke(context.Background(), InvokeRequest{
+		ActionType: "DeployApplication", Caller: caller, OrganizationID: orgID, Input: []byte(`{}`),
+	})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+	if result.OperationID == nil {
+		t.Fatal("expected a non-nil OperationID")
+	}
+
+	select {
+	case ev := <-events.events:
+		if ev.Type != "OperationUpdated" {
+			t.Errorf("published Event.Type = %q, want %q", ev.Type, "OperationUpdated")
+		}
+		if ev.AggregateID != *result.OperationID {
+			t.Errorf("published Event.AggregateID = %s, want %s (the Operation's own ResourceID)", ev.AggregateID, *result.OperationID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for runAsync to publish an event")
 	}
 }
 

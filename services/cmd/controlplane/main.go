@@ -16,7 +16,7 @@ import (
 	auditpg "github.com/nexus-cloud-platform/nexus/internal/audit/postgres"
 	"github.com/nexus-cloud-platform/nexus/internal/cpactions"
 	"github.com/nexus-cloud-platform/nexus/internal/dispatcher"
-	"github.com/nexus-cloud-platform/nexus/internal/eventbus"
+	eventbuspg "github.com/nexus-cloud-platform/nexus/internal/eventbus/postgres"
 	"github.com/nexus-cloud-platform/nexus/internal/httpapi"
 	idempotencypg "github.com/nexus-cloud-platform/nexus/internal/idempotency/postgres"
 	"github.com/nexus-cloud-platform/nexus/internal/identity"
@@ -77,7 +77,7 @@ func main() {
 	}
 
 	polEngine := policy.NewEngine(resources)
-	events := eventbus.NoopPublisher{}
+	events := eventbuspg.New(pool)
 	disp := dispatcher.New(reg, polEngine, ops, auditLog, events, logger)
 
 	server := httpapi.NewServer(disp, reg, ops, polEngine, resources, idResolver, idemStore, logger)

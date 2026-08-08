@@ -225,13 +225,17 @@ func (d *Dispatcher) runAsync(def action.Definition, inv action.Invocation, opID
 
 	result, err := def.Handler(ctx, inv)
 
-	evt := eventbus.Event{Type: "OperationUpdated", OperationID: &opID, OccurredAt: time.Now().UTC()}
+	evt := eventbus.Event{Type: "OperationUpdated", AggregateID: opID, OccurredAt: time.Now().UTC()}
 
 	if err != nil {
 		if _, failErr := d.ops.Fail(ctx, opID, opVersion, err); failErr != nil {
 			d.logger.Error("failed to mark operation failed", "operationId", opID, "error", failErr)
+		} else {
+			// Only publish once the phase transition actually persisted — a
+			// subscriber must never see an event for a state change that
+			// never happened (code-review finding, Step 4).
+			_ = d.events.Publish(ctx, evt)
 		}
-		_ = d.events.Publish(ctx, evt)
 		return
 	}
 
@@ -241,8 +245,9 @@ func (d *Dispatcher) runAsync(def action.Definition, inv action.Invocation, opID
 	}
 	if _, err := d.ops.Complete(ctx, opID, opVersion, resultRaw); err != nil {
 		d.logger.Error("failed to mark operation succeeded", "operationId", opID, "error", err)
+	} else {
+		_ = d.events.Publish(ctx, evt)
 	}
-	_ = d.events.Publish(ctx, evt)
 }
 
 func nonNilTargets(id uuid.UUID) []uuid.UUID {
