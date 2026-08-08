@@ -95,6 +95,7 @@ func TestCreateInput_Validate(t *testing.T) {
 		mutate func(CreateInput) CreateInput
 	}{
 		{"missing kind", func(in CreateInput) CreateInput { in.Kind = ""; return in }},
+		{"resourceId points at uuid.Nil", func(in CreateInput) CreateInput { nilID := uuid.Nil; in.ResourceID = &nilID; return in }},
 		{"missing organizationId", func(in CreateInput) CreateInput { in.OrganizationID = uuid.Nil; return in }},
 		{"missing name", func(in CreateInput) CreateInput { in.Name = ""; return in }},
 		{"missing ownerId", func(in CreateInput) CreateInput { in.OwnerID = uuid.Nil; return in }},
