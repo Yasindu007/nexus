@@ -13,7 +13,7 @@ import (
 
 // getOperationQueryDefinition is used only to run GetOperation's caller
 // through policy.Engine.Evaluate's RBAC scope-walk (IsQuery: true so a
-// Viewer-scoped grant suffices) — it is never registered in action.Registry,
+// Viewer-scoped grant suffices) — it is never registered in action.Catalog,
 // since GetOperation is a Query (Control Plane Spec §4), not a Platform
 // Action invoked through dispatcher.Dispatcher.
 var getOperationQueryDefinition = action.Definition{

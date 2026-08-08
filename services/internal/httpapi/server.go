@@ -32,7 +32,7 @@ var resourceTypeKinds = map[string]resource.Kind{
 // Server holds every dependency httpapi's handlers need.
 type Server struct {
 	dispatcher  *dispatcher.Dispatcher
-	actions     *action.Registry
+	actions     *action.Catalog
 	ops         *operation.Tracker
 	policy      *policy.Engine
 	resources   resource.Repository
@@ -48,7 +48,7 @@ type Server struct {
 // authorization (security-review finding, Control Plane step).
 func NewServer(
 	disp *dispatcher.Dispatcher,
-	actions *action.Registry,
+	actions *action.Catalog,
 	ops *operation.Tracker,
 	pol *policy.Engine,
 	resources resource.Repository,
@@ -65,7 +65,7 @@ func NewServer(
 // Mux builds the routing table (API Standards §1). Every route is under
 // /v1, per API Standards §8's URL-version-prefix convention — independent of
 // Action Definition versioning (e.g. DeployApplication.v2), which is a
-// separate axis handled inside action.Registry, not in the URL.
+// separate axis handled inside action.Catalog, not in the URL.
 func (s *Server) Mux() *http.ServeMux {
 	mux := http.NewServeMux()
 

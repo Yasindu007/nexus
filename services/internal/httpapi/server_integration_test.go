@@ -96,7 +96,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 	auditLog := auditpg.New(pool)
 	idemStore := idempotencypg.New(pool)
 
-	reg := action.NewRegistry()
+	reg := action.NewCatalog()
 	ops := operation.NewTracker(resources)
 	if err := cpactions.RegisterAll(reg, ops); err != nil {
 		t.Fatalf("cpactions.RegisterAll: %v", err)

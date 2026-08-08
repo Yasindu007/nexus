@@ -32,7 +32,7 @@ func toDefinitionView(def action.Definition) definitionView {
 }
 
 // listActionsHandler backs GET /actions (Control Plane Spec §2.2). Like
-// GetOperation, this is a Query reading directly from action.Registry — it
+// GetOperation, this is a Query reading directly from action.Catalog — it
 // deliberately does not go through dispatcher.Dispatcher, since a list of
 // Action Definitions isn't a resource.Resource and doesn't fit
 // action.Handler's Resource-shaped return contract (see cpactions'

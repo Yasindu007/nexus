@@ -7,9 +7,9 @@ import (
 
 // RegisterAll registers every Vertical Slice domain action (see doc.go for
 // which future step supersedes each). This and cpactions.RegisterAll are the
-// only intended callers of action.Registry.Register (action/registry.go's
+// only intended callers of action.Catalog.Register (action/catalog.go's
 // doc comment).
-func RegisterAll(reg *action.Registry, repo resource.Repository) error {
+func RegisterAll(reg *action.Catalog, repo resource.Repository) error {
 	defs := []action.Definition{
 		createOrganizationDefinition(repo),
 		createProjectDefinition(repo),

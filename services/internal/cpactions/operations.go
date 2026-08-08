@@ -7,7 +7,7 @@
 // endpoints) are deliberately NOT registered Platform Actions here: they
 // return a list/single Action Definition, not a Resource, so they don't fit
 // action.Handler's Resource-shaped return contract — like GetOperation, they
-// are direct httpapi routes reading straight from the action.Registry, never
+// are direct httpapi routes reading straight from the action.Catalog, never
 // going through the Dispatcher (no audit record, no policy check, consistent
 // with them being Queries per API Standards' GET verb). This package
 // therefore holds only CancelOperation, the one control-plane-native action
@@ -24,7 +24,7 @@ import (
 )
 
 // RegisterAll registers every Control-Plane-native Platform Action.
-func RegisterAll(reg *action.Registry, ops *operation.Tracker) error {
+func RegisterAll(reg *action.Catalog, ops *operation.Tracker) error {
 	return reg.Register(action.Definition{
 		ActionType:    "CancelOperation",
 		Version:       1,
