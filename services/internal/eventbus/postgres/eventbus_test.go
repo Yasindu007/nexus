@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,6 +42,54 @@ func TestEventBus_PublishThenFetch(t *testing.T) {
 		}
 		if i > 0 && ev.Sequence <= got[i-1].Sequence {
 			t.Errorf("Fetch()[%d].Sequence = %d, not increasing from %d", i, ev.Sequence, got[i-1].Sequence)
+		}
+	}
+}
+
+// TestEventBus_Publish_ConcurrentPublishesPreserveOrder is the regression
+// test for the code-review finding that event_log.sequence (a GENERATED
+// ALWAYS AS IDENTITY column) is allocated at INSERT time, not COMMIT time:
+// without Publish's advisory-lock serialization, two concurrent
+// transactions could commit out of allocation order, and a Fetch landing
+// in that window could observe the higher sequence while the lower one was
+// still invisible — permanently skipping it once a consumer's cursor
+// advanced past the gap. With every Publish call serialized, N concurrent
+// Publish calls must always result in N contiguous, gap-free sequences,
+// all visible together once every call has returned.
+func TestEventBus_Publish_ConcurrentPublishesPreserveOrder(t *testing.T) {
+	pool := dbtest.NewTestPool(t)
+	bus := New(pool)
+	ctx := context.Background()
+	group := uuid.NewString()
+	aggregateID := uuid.New()
+
+	const n = 20
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs[i] = bus.Publish(ctx, eventbus.Event{Type: "Concurrent", AggregateID: aggregateID, OccurredAt: time.Now()})
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("Publish %d: %v", i, err)
+		}
+	}
+
+	got, err := bus.Fetch(ctx, group, n+1)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(got) != n {
+		t.Fatalf("Fetch: got %d events, want %d (no event should be skipped)", len(got), n)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i].Sequence != got[i-1].Sequence+1 {
+			t.Fatalf("Fetch()[%d].Sequence = %d, want %d (contiguous, gap-free sequence)", i, got[i].Sequence, got[i-1].Sequence+1)
 		}
 	}
 }

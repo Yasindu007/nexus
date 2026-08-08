@@ -1,9 +1,11 @@
 // Package postgres implements the Durable Event Bus (System Architecture
 // §7.1) against PostgreSQL: eventbus.Publisher (the write side) and
-// eventbus.Consumer (the read side), backed by three tables (migration
+// eventbus.Consumer (the read side), backed by four tables (migration
 // 0004_create_event_bus_tables) — event_log (the durable append-only log),
-// event_consumer_cursors (one read position per named consumer group), and
-// event_dead_letters (poison messages that exhausted delivery attempts).
+// event_consumer_cursors (one read position per named consumer group),
+// event_delivery_attempts (per-(group, event) failure tracking Fail
+// depends on), and event_dead_letters (poison messages that exhausted
+// delivery attempts).
 //
 // No concrete broker product (Kafka/NATS/RabbitMQ) is adopted here —
 // CLAUDE.md defers that technology-tier choice until after the Vertical

@@ -33,6 +33,20 @@ func (b *EventBus) Publish(ctx context.Context, ev eventbus.Event) error {
 		payload = json.RawMessage("{}")
 	}
 
-	_, err := b.pool.Exec(ctx, insertEventSQL, uuid.New(), ev.Type, ev.AggregateID, []byte(payload), ev.OccurredAt)
-	return err
+	tx, err := b.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // rollback after commit is a no-op
+
+	// Must acquire the lock before the INSERT, not after: the lock only
+	// serializes what happens while held, and sequence allocation happens
+	// at INSERT time.
+	if _, err := tx.Exec(ctx, publishLockSQL); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, insertEventSQL, uuid.New(), ev.Type, ev.AggregateID, []byte(payload), ev.OccurredAt); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

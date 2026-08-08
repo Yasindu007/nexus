@@ -1,5 +1,20 @@
 package postgres
 
+// publishLockSQL takes a transaction-scoped advisory lock (auto-released on
+// commit or rollback), serializing every Publish call. This isn't a
+// performance choice -- it's what makes event_log.sequence (a
+// GENERATED ALWAYS AS IDENTITY column, allocated at INSERT time, not at
+// COMMIT time) actually safe to use as a delivery cursor: without it, two
+// concurrent Publish transactions can commit out of allocation order (the
+// transaction that allocated the higher sequence can become visible
+// first), and once a consumer's cursor advances past that gap, the
+// lower-sequence event -- now permanently invisible under MVCC to any
+// future "sequence > cursor" query -- is skipped forever, silently
+// violating at-least-once delivery (code-review finding). The lock key is
+// an arbitrary fixed constant scoped to this table, not derived from any
+// row data.
+const publishLockSQL = `SELECT pg_advisory_xact_lock(hashtext('nexus_event_log_publish'))`
+
 const insertEventSQL = `
 INSERT INTO event_log (event_id, event_type, aggregate_id, payload, occurred_at)
 VALUES ($1, $2, $3, $4, $5)`

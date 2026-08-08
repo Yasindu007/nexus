@@ -229,6 +229,29 @@ _(triaged entries move here with their disposition: Bug / Implementation
 detail / Technology choice / Architectural gap → \[document, section\]
 if the last one)_
 
+- **2026-08-09** — Step 4 (Event Bus), found by CodeRabbit's PR review.
+  `event_log.sequence` (`GENERATED ALWAYS AS IDENTITY`) is allocated at
+  `INSERT` time, not `COMMIT` time — two concurrent `Publish` transactions
+  could commit out of allocation order, so a `Fetch` landing in that window
+  could observe the higher sequence while the lower one was still
+  invisible under MVCC. Once a consumer's cursor advanced past that gap,
+  the lower-sequence event was permanently unreachable — a silent
+  at-least-once violation, and concretely reachable today since
+  `dispatcher.go`'s `runAsync` already runs each long-running action's
+  completion in its own goroutine. → **Bug, fixed**: `Publish` now takes a
+  transaction-scoped `pg_advisory_xact_lock` before its `INSERT`,
+  serializing every `Publish` call so `sequence` values become visible in
+  the same order they're allocated. Regression-tested in
+  `eventbus/postgres/eventbus_test.go`'s
+  `TestEventBus_Publish_ConcurrentPublishesPreserveOrder` (20 concurrent
+  `Publish` calls, asserts a contiguous, gap-free sequence — passes under
+  `-race`). Also fixed in the same pass: `runAsync`'s panic-recovery path
+  called `ops.Fail` directly without ever publishing an event (only the
+  normal error path did), and both `Publish` call sites discarded their
+  error return with no logging — both closed by extracting a shared
+  `failOperationAndPublish`/`publishOperationUpdated` helper pair used by
+  every terminal-transition path, including panic recovery.
+
 - **2026-07-19** — Step 2 (Control Plane). Core Resource Model §2.1
   documents that an Organization's `Metadata.OrganizationID` equals its own
   `Metadata.ResourceID`, but Step 1's `resource.Repository.Create` always
