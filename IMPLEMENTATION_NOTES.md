@@ -252,6 +252,52 @@
   `eventbus.Consumer` itself was never actually implemented anywhere yet,
   so nothing depended on the stale claim).
 
+- **2026-08-09** — Step 5 (Resource Manager), found by the mandatory
+  `/code-review` pass on the finished Step 5 diff. Four findings
+  deliberately not fixed now, each a real but low-severity/scope-
+  appropriate tradeoff:
+
+  1. TOCTOU race in `CreateEnvironment`'s (and `environmentSpecSchema`'s,
+     for `UpdateResource`) Project existence/same-organization check: the
+     check runs via a plain `repo.Get` outside the transaction that later
+     performs the actual Create/Update, so a Project archived/deleted by
+     a concurrent request between the check and the commit leaves a
+     dangling `projectId` reference with no FK constraint to catch it. A
+     real fix needs the check re-run inside the same transaction (e.g.
+     via `txRepo`), which `Manager.CreateResource` doesn't currently
+     expose a hook for. Initial category guess: Implementation detail —
+     narrow window, a data-integrity nicety rather than a security
+     bypass, consistent with the already-accepted non-atomic
+     `CreateOrganization`+`GrantRoleAssignment` gap logged above
+     (2026-07-19, Step 2).
+  2. `outbox/postgres.Relay.relayOne` issues one `DELETE` per
+     successfully-published row instead of batching deletes for a full
+     batch into one statement, capping relay throughput at
+     `DefaultRelayBatchSize=50` sequential round-trips per poll. Initial
+     category guess: Implementation detail — no load has been observed
+     to make this matter yet, deliberately not optimized ahead of need.
+  3. `reconcile.Loop.ReconcileOne` always calls
+     `resource.Repository.UpdateStatus` (a real CAS write bumping
+     `resource_version`) every cycle for every reconciled Resource, even
+     when the produced Status is byte-identical to what's stored — pure
+     steady-state churn once a real, always-passing Reconciler exists.
+     Initial category guess: Implementation detail — a real Reconciler
+     (Step 8+) computing a genuine diff naturally avoids this by only
+     calling `UpdateStatus` when something changed; not worth an
+     equality-check optimization in the kind-agnostic `Loop` itself ahead
+     of a real caller.
+  4. `resourcemanager.Manager`'s four mutation methods
+     (`CreateResource`/`UpdateResource`/`ArchiveResource`/
+     `SetManagementMode`) repeat near-identical
+     RunInTx-call-then-enqueue-then-unwrap-error boilerplate; the three
+     `Create{Organization,Project,Environment}` handlers similarly repeat
+     a near-identical `resource.CreateInput{ManagementMode, OwnerID,
+     CreatedBy, InitialStatus}` literal. Initial category guess:
+     Implementation detail — cleanup candidate, no behavior change; the
+     second half of this is the same duplication already flagged for
+     vslice's original seven handlers in the 2026-07-19 Step 2 entry
+     above, now also true of resourcemanager's three.
+
 ---
 
 ## Resolved
