@@ -71,6 +71,52 @@ exposed per `docs/01_design/API_STANDARDS.md`'s
 `POST /applications/{applicationId}/actions/deploy`) — no business
 logic implemented directly in a handler that bypasses this.
 
+## Architectural guardrails (apply to every change, not just new steps)
+
+NEXUS is application-first and cloud-agnostic; Kubernetes is the execution
+layer underneath it, not the model itself. Before changing anything:
+
+- Respect existing architectural decisions and abstractions. Don't bypass a
+  NEXUS abstraction by coupling application/business logic directly to
+  Kubernetes, a specific cloud provider, Terraform, Helm, or another
+  implementation detail unless the existing architecture explicitly calls
+  for it at that layer (e.g. inside a Deployment Provider implementation
+  itself).
+- The Application desired-state model is authoritative — infrastructure and
+  runtime resources are derived/reconciled from it, never the reverse.
+- Preserve: provider abstraction boundaries, reconciliation patterns,
+  multi-tenant isolation, security-by-default, interface/API contracts,
+  cloud-agnostic design, existing error-handling conventions, existing
+  observability patterns.
+- Don't introduce a new abstraction when an existing one already serves the
+  purpose — extend or reuse it instead.
+
+## Handling a pasted CodeRabbit (or other external) review
+
+When the user pastes an automated review (CodeRabbit, GitHub, etc.) rather
+than running `/code-review`/`/security-review` directly:
+
+- Don't trust the pasted diff/context blindly — tools sometimes attach a
+  stale or wrong diff. Pull the actual current diff yourself
+  (`git diff`/`gh pr diff`) before triaging findings.
+- Check each finding against the **current code on the relevant branch(es)**,
+  not just what the review says — it may already be fixed, already be a
+  deliberate documented deferral (check the code's own doc comments and
+  `IMPLEMENTATION_NOTES.md` first), or not a real issue at all.
+- If more than one branch/PR is active at once (e.g. two step branches off
+  the same base), a fix made on one branch does **not** automatically exist
+  on another — check explicitly (`git diff <branchA> <branchB> -- <file>`)
+  rather than assuming parallel work stayed in sync. This bit NEXUS
+  concretely: Step 2's CodeRabbit fixes (`fix/step-2-coderabbit-findings`)
+  and Step 4's own fixes (`feature/step-4-event-bus`) both independently
+  touched `dispatcher.go`/`main.go` and were never reconciled until merge
+  time — confirm overlap with a real diff or scratch-merge test before
+  telling the user something is "already fixed" or "already merged in."
+- Log genuine, fixed findings in `IMPLEMENTATION_NOTES.md` with the same
+  disposition format already used there (date, step, observation, category
+  guess, then move to Resolved once fixed) — don't leave a triage silently
+  undocumented.
+
 ## Workflow
 
 - `code-review` skill after every implementation step.
