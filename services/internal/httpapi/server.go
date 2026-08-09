@@ -11,6 +11,7 @@ import (
 	"github.com/nexus-cloud-platform/nexus/internal/operation"
 	"github.com/nexus-cloud-platform/nexus/internal/policy"
 	"github.com/nexus-cloud-platform/nexus/internal/resource"
+	"github.com/nexus-cloud-platform/nexus/internal/resourcemanager"
 	"github.com/nexus-cloud-platform/nexus/internal/vslice"
 )
 
@@ -19,11 +20,11 @@ import (
 // (for org/existence lookups) and never to decide dispatch behavior, which
 // is always keyed by actionType.
 var resourceTypeKinds = map[string]resource.Kind{
-	"organizations":       vslice.OrganizationKind,
-	"projects":            vslice.ProjectKind,
-	"environments":        vslice.EnvironmentKind,
+	"organizations":       resourcemanager.OrganizationKind,
+	"projects":            resourcemanager.ProjectKind,
+	"environments":        resourcemanager.EnvironmentKind,
 	"applications":        vslice.ApplicationKind,
-	"databases":           vslice.DatabaseKind,
+	"databases":           resourcemanager.DatabaseKind,
 	"configuration-packs": vslice.ConfigurationPackKind,
 	"secrets":             vslice.SecretKind,
 	"operations":          operation.Kind,

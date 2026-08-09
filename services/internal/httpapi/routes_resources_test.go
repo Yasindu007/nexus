@@ -19,9 +19,11 @@ import (
 	"github.com/nexus-cloud-platform/nexus/internal/eventbus"
 	"github.com/nexus-cloud-platform/nexus/internal/identity"
 	"github.com/nexus-cloud-platform/nexus/internal/operation"
+	"github.com/nexus-cloud-platform/nexus/internal/outbox/outboxtest"
 	"github.com/nexus-cloud-platform/nexus/internal/policy"
 	"github.com/nexus-cloud-platform/nexus/internal/resource"
 	"github.com/nexus-cloud-platform/nexus/internal/resource/resourcetest"
+	"github.com/nexus-cloud-platform/nexus/internal/resourcemanager"
 	"github.com/nexus-cloud-platform/nexus/internal/vslice"
 )
 
@@ -38,6 +40,10 @@ func newTestServerForResources(t *testing.T) (*httptest.Server, resource.Reposit
 	}
 	if err := vslice.RegisterAll(reg, repo); err != nil {
 		t.Fatalf("vslice.RegisterAll: %v", err)
+	}
+	mgr := resourcemanager.NewManager(repo, outboxtest.New())
+	if err := resourcemanager.RegisterAll(reg, mgr, repo); err != nil {
+		t.Fatalf("resourcemanager.RegisterAll: %v", err)
 	}
 
 	disp := dispatcher.New(reg, pol, ops, noopAuditRepo{}, eventbus.NoopPublisher{}, logger)
@@ -193,7 +199,7 @@ func TestInvokeAndRespond_DoesNotCacheServerErrors(t *testing.T) {
 		// rejects (404 ACTION_NOT_FOUND) before dispatch if the invoked
 		// action's TargetKinds doesn't include the URL-resolved resource
 		// kind (a prior security-review finding, unrelated to this test).
-		TargetKinds: []resource.Kind{vslice.OrganizationKind},
+		TargetKinds: []resource.Kind{resourcemanager.OrganizationKind},
 		Handler: func(ctx context.Context, inv action.Invocation) (action.HandlerResult, error) {
 			mu.Lock()
 			calls++
@@ -219,7 +225,7 @@ func TestInvokeAndRespond_DoesNotCacheServerErrors(t *testing.T) {
 	// invokeGenericHandler fetches the URL's {resourceId} and checks its
 	// Kind, so a real Organization resource with this exact ID must exist.
 	org, err := repo.Create(context.Background(), resource.CreateInput{
-		ResourceID: &orgID, Kind: vslice.OrganizationKind, OrganizationID: orgID, Name: "test-org",
+		ResourceID: &orgID, Kind: resourcemanager.OrganizationKind, OrganizationID: orgID, Name: "test-org",
 		ManagementMode: resource.ManagementModePlatformManaged,
 		OwnerID:        callerID, CreatedBy: callerID,
 		Spec:          []byte(`{}`),

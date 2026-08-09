@@ -31,8 +31,10 @@ import (
 	idempotencypg "github.com/nexus-cloud-platform/nexus/internal/idempotency/postgres"
 	"github.com/nexus-cloud-platform/nexus/internal/identity"
 	"github.com/nexus-cloud-platform/nexus/internal/operation"
+	outboxpg "github.com/nexus-cloud-platform/nexus/internal/outbox/postgres"
 	"github.com/nexus-cloud-platform/nexus/internal/policy"
 	"github.com/nexus-cloud-platform/nexus/internal/resource/postgres"
+	"github.com/nexus-cloud-platform/nexus/internal/resourcemanager"
 	"github.com/nexus-cloud-platform/nexus/internal/vslice"
 )
 
@@ -104,6 +106,10 @@ func newTestServer(t *testing.T) *httptest.Server {
 	if err := vslice.RegisterAll(reg, resources); err != nil {
 		t.Fatalf("vslice.RegisterAll: %v", err)
 	}
+	mgr := resourcemanager.NewManager(resources, outboxpg.NewWriter())
+	if err := resourcemanager.RegisterAll(reg, mgr, resources); err != nil {
+		t.Fatalf("resourcemanager.RegisterAll: %v", err)
+	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	polEngine := policy.NewEngine(resources)
@@ -162,12 +168,46 @@ func TestVerticalSlice_EndToEnd(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("CreateProject: status = %d, body = %+v", status, body)
 	}
+	projectID := body["data"].(map[string]any)["resourceId"].(string)
 
-	// 3. Create Environment.
+	// 3. Create Environment, parented to the real Project above (resourcemanager.
+	// CreateEnvironment validates projectId exists/belongs to this org — a
+	// throwaway random UUID here would now correctly 400 INVALID_INPUT).
 	status, body = doJSON(t, http.MethodPost, fmt.Sprintf("%s/v1/organizations/%s/environments", server.URL, orgID), userA,
-		map[string]string{"name": "prod", "projectId": uuid.New().String()})
+		map[string]string{"name": "prod", "projectId": projectID})
 	if status != http.StatusOK {
 		t.Fatalf("CreateEnvironment: status = %d, body = %+v", status, body)
+	}
+
+	// 3b. CreateEnvironment with a nonexistent projectId is correctly rejected.
+	status, body = doJSON(t, http.MethodPost, fmt.Sprintf("%s/v1/organizations/%s/environments", server.URL, orgID), userA,
+		map[string]string{"name": "staging", "projectId": uuid.New().String()})
+	if status != http.StatusBadRequest {
+		t.Fatalf("CreateEnvironment with nonexistent projectId: status = %d, body = %+v, want 400", status, body)
+	}
+	if code, _ := body["error"].(map[string]any)["code"].(string); code != "INVALID_INPUT" {
+		t.Fatalf("CreateEnvironment with nonexistent projectId: error code = %q, want INVALID_INPUT", code)
+	}
+
+	// 3c. CreateEnvironment with a projectId that belongs to a *different*
+	// Organization is also correctly rejected, not silently adopted.
+	status, body = doJSON(t, http.MethodPost, server.URL+"/v1/organizations", userA, map[string]string{"name": "other-org"})
+	if status != http.StatusOK {
+		t.Fatalf("CreateOrganization (other org): status = %d, body = %+v", status, body)
+	}
+	otherOrgID := body["data"].(map[string]any)["resourceId"].(string)
+	status, body = doJSON(t, http.MethodPost, fmt.Sprintf("%s/v1/organizations/%s/projects", server.URL, otherOrgID), userA, map[string]string{"name": "other-web"})
+	if status != http.StatusOK {
+		t.Fatalf("CreateProject (other org): status = %d, body = %+v", status, body)
+	}
+	otherProjectID := body["data"].(map[string]any)["resourceId"].(string)
+	status, body = doJSON(t, http.MethodPost, fmt.Sprintf("%s/v1/organizations/%s/environments", server.URL, orgID), userA,
+		map[string]string{"name": "cross-org", "projectId": otherProjectID})
+	if status != http.StatusBadRequest {
+		t.Fatalf("CreateEnvironment with cross-org projectId: status = %d, body = %+v, want 400", status, body)
+	}
+	if code, _ := body["error"].(map[string]any)["code"].(string); code != "INVALID_INPUT" {
+		t.Fatalf("CreateEnvironment with cross-org projectId: error code = %q, want INVALID_INPUT", code)
 	}
 
 	// 4. Deploy Application (long-running).

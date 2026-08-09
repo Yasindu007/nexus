@@ -1,4 +1,4 @@
-package vslice
+package resourcemanager
 
 import (
 	"context"
@@ -8,9 +8,6 @@ import (
 	"github.com/nexus-cloud-platform/nexus/internal/action"
 	"github.com/nexus-cloud-platform/nexus/internal/resource"
 )
-
-// ProjectKind is the resource.Kind CreateProject creates.
-const ProjectKind resource.Kind = "Project"
 
 type createProjectInput struct {
 	Name string `json:"name"`
@@ -26,7 +23,7 @@ func (in createProjectInput) Validate() error {
 // CreateProject creates a Project Resource scoped to inv.OrganizationID
 // (resolved by httpapi from the POST /organizations/{organizationId}/projects
 // URL, per API Standards §1's documented creation-sugar example).
-func CreateProject(repo resource.Repository) action.Handler {
+func CreateProject(mgr *Manager) action.Handler {
 	return func(ctx context.Context, inv action.Invocation) (action.HandlerResult, error) {
 		var in createProjectInput
 		if err := json.Unmarshal(inv.Input, &in); err != nil {
@@ -34,7 +31,7 @@ func CreateProject(repo resource.Repository) action.Handler {
 		}
 
 		subject := inv.Caller.SubjectID()
-		created, err := repo.Create(ctx, resource.CreateInput{
+		created, err := mgr.CreateResource(ctx, resource.CreateInput{
 			Kind:           ProjectKind,
 			OrganizationID: inv.OrganizationID,
 			Name:           in.Name,
@@ -42,7 +39,7 @@ func CreateProject(repo resource.Repository) action.Handler {
 			OwnerID:        subject,
 			CreatedBy:      subject,
 			InitialStatus:  resource.Status{Phase: resource.PhaseActive, DriftStatus: resource.DriftStatusUnknown},
-		})
+		}, "ProjectCreated")
 		if err != nil {
 			return action.HandlerResult{}, err
 		}
@@ -50,7 +47,7 @@ func CreateProject(repo resource.Repository) action.Handler {
 	}
 }
 
-func createProjectDefinition(repo resource.Repository) action.Definition {
+func createProjectDefinition(mgr *Manager) action.Definition {
 	return action.Definition{
 		ActionType:  "CreateProject",
 		Version:     1,
@@ -58,6 +55,6 @@ func createProjectDefinition(repo resource.Repository) action.Definition {
 		InputSchema: jsonValidator[createProjectInput]{},
 		RiskTier:    action.RiskTierLow,
 		AIPolicy:    action.AIPolicyAutoAllowed,
-		Handler:     CreateProject(repo),
+		Handler:     CreateProject(mgr),
 	}
 }

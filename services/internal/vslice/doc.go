@@ -1,18 +1,18 @@
 // Package vslice contains temporary, direct-to-resource.Repository handlers
 // for the Vertical Slice Milestone's domain Platform Actions. None is owned
-// by its eventual real service yet (Resource Manager, Deployment Engine,
-// Configuration & Secrets Service — see ARCHITECTURE_VERSION.md's build
-// order); each exists only so the Control Plane can be built and exercised
-// end-to-end before those services exist. No handler here performs
-// reconciliation, real provisioning, or owning-service-specific validation
-// beyond the generic envelope's own rules.
+// by its eventual real service yet (Deployment Engine, Configuration &
+// Secrets Service — see ARCHITECTURE_VERSION.md's build order); each
+// exists only so the Control Plane can be built and exercised end-to-end
+// before those services exist. No handler here performs reconciliation,
+// real provisioning, or owning-service-specific validation beyond the
+// generic envelope's own rules.
+//
+// CreateOrganization, CreateProject, CreateEnvironment, and CreateDatabase
+// have already moved to internal/resourcemanager (Step 5, Resource
+// Manager) — the table below only covers what's still here.
 //
 //	action         superseded by
-//	CreateOrganization       Resource Manager (Step 5)
-//	CreateProject            Resource Manager (Step 5)
-//	CreateEnvironment        Resource Manager (Step 5)
 //	DeployApplication        Deployment Engine (Step 8) + Kubernetes Provider (Step 9)
-//	CreateDatabase           Resource Manager (Step 5) / Infrastructure Provisioning
 //	CreateConfigurationPack  Configuration & Secrets Service (Step 7)
 //	CreateSecret             Configuration & Secrets Service (Step 7) — not
 //	                         production-safe for real secret values; flagged

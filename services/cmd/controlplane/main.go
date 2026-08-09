@@ -22,8 +22,10 @@ import (
 	idempotencypg "github.com/nexus-cloud-platform/nexus/internal/idempotency/postgres"
 	"github.com/nexus-cloud-platform/nexus/internal/identity"
 	"github.com/nexus-cloud-platform/nexus/internal/operation"
+	outboxpg "github.com/nexus-cloud-platform/nexus/internal/outbox/postgres"
 	"github.com/nexus-cloud-platform/nexus/internal/policy"
 	"github.com/nexus-cloud-platform/nexus/internal/resource/postgres"
+	"github.com/nexus-cloud-platform/nexus/internal/resourcemanager"
 	"github.com/nexus-cloud-platform/nexus/internal/vslice"
 )
 
@@ -88,6 +90,11 @@ func main() {
 	}
 	if err := vslice.RegisterAll(reg, resources); err != nil {
 		logger.Error("failed to register vertical slice actions", "error", err)
+		os.Exit(1)
+	}
+	resourceMgr := resourcemanager.NewManager(resources, outboxpg.NewWriter())
+	if err := resourcemanager.RegisterAll(reg, resourceMgr, resources); err != nil {
+		logger.Error("failed to register resource manager actions", "error", err)
 		os.Exit(1)
 	}
 

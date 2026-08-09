@@ -11,11 +11,7 @@ import (
 // doc comment).
 func RegisterAll(reg *action.Catalog, repo resource.Repository) error {
 	defs := []action.Definition{
-		createOrganizationDefinition(repo),
-		createProjectDefinition(repo),
-		createEnvironmentDefinition(repo),
 		deployApplicationDefinition(repo),
-		createDatabaseDefinition(repo),
 		createConfigurationPackDefinition(repo),
 		createSecretDefinition(repo),
 		getApplicationStatusDefinition(repo),

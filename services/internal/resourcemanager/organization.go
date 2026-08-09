@@ -1,4 +1,4 @@
-package vslice
+package resourcemanager
 
 import (
 	"context"
@@ -12,9 +12,6 @@ import (
 	"github.com/nexus-cloud-platform/nexus/internal/policy"
 	"github.com/nexus-cloud-platform/nexus/internal/resource"
 )
-
-// OrganizationKind is the resource.Kind CreateOrganization creates.
-const OrganizationKind resource.Kind = "Organization"
 
 type createOrganizationInput struct {
 	Name string `json:"name"`
@@ -37,7 +34,13 @@ func (in createOrganizationInput) Validate() error {
 // pre-generates that shared ID and passes it as both CreateInput.ResourceID
 // and CreateInput.OrganizationID, so the invariant holds exactly as
 // documented — no throwaway/inert field.
-func CreateOrganization(repo resource.Repository) action.Handler {
+//
+// The Organization Create and the bootstrap RoleAssignment grant remain two
+// separate, non-atomic writes (policy.GrantRoleAssignment's own Create call
+// isn't routed through Manager) — a known, already-tracked gap
+// (IMPLEMENTATION_NOTES.md), not something Manager's per-mutation outbox
+// atomicity fixes; that needs cross-aggregate sagas, deferred past Step 5.
+func CreateOrganization(mgr *Manager, repo resource.Repository) action.Handler {
 	return func(ctx context.Context, inv action.Invocation) (action.HandlerResult, error) {
 		var in createOrganizationInput
 		if err := json.Unmarshal(inv.Input, &in); err != nil {
@@ -46,7 +49,7 @@ func CreateOrganization(repo resource.Repository) action.Handler {
 
 		subject := inv.Caller.SubjectID()
 		orgSelfID := uuid.New()
-		created, err := repo.Create(ctx, resource.CreateInput{
+		created, err := mgr.CreateResource(ctx, resource.CreateInput{
 			Kind:           OrganizationKind,
 			ResourceID:     &orgSelfID,
 			OrganizationID: orgSelfID,
@@ -55,7 +58,7 @@ func CreateOrganization(repo resource.Repository) action.Handler {
 			OwnerID:        subject,
 			CreatedBy:      subject,
 			InitialStatus:  resource.Status{Phase: resource.PhaseActive, DriftStatus: resource.DriftStatusUnknown},
-		})
+		}, "OrganizationCreated")
 		if err != nil {
 			return action.HandlerResult{}, err
 		}
@@ -71,14 +74,14 @@ func CreateOrganization(repo resource.Repository) action.Handler {
 
 // createOrganizationDefinition builds the registered Definition for
 // CreateOrganization.
-func createOrganizationDefinition(repo resource.Repository) action.Definition {
+func createOrganizationDefinition(mgr *Manager, repo resource.Repository) action.Definition {
 	return action.Definition{
 		ActionType:  "CreateOrganization",
 		Version:     1,
 		TargetKinds: []resource.Kind{OrganizationKind},
 		InputSchema: jsonValidator[createOrganizationInput]{},
-		RiskTier:    action.RiskTierLow,
+		RiskTier:    action.RiskTierMedium,
 		AIPolicy:    action.AIPolicyAutoAllowed,
-		Handler:     CreateOrganization(repo),
+		Handler:     CreateOrganization(mgr, repo),
 	}
 }
