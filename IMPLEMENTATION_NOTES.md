@@ -365,4 +365,57 @@ if the last one)_
   mistaken for newly-discovered gaps if CodeRabbit (or anyone) re-flags
   them later.
 
+- **2026-08-09** — Step 2 (Control Plane), found on a second pass through
+  PR #13's CodeRabbit thread (only 8 of 16 actionable comments were
+  triaged the first time). Five more genuine, unaddressed findings:
+
+  1. `dispatcher.runAsync` went straight from `PhasePending` to a terminal
+     phase, never calling `d.ops.MarkRunning` before invoking the Handler
+     — a poller could never observe `PhaseRunning`, contradicting the
+     lifecycle `operation/tracker_test.go`'s own
+     `TestTracker_PhaseTransitions` documents. → **Bug, fixed**: `runAsync`
+     now calls `MarkRunning` (best-effort — a failure is logged, not
+     fatal) before `def.Handler`, updating `opVersion` from its result so
+     the subsequent Complete/Fail CAS targets the right version.
+     Regression-tested in `dispatcher_test.go`'s
+     `TestInvoke_LongRunning_TransitionsThroughRunning` (uses a
+     Handler that blocks until signaled, since every other test's Handler
+     completes too fast to observe an intermediate phase at all).
+  2. `httpapi.mapError` had no case for `resource.ErrInvalidInput` (a
+     business-rule validation failure from a synchronous Handler, distinct
+     from `dispatcher.ErrInvalidInput`'s schema-level check) — `dispatcher.
+     errorCodeFor` already labeled it `INVALID_INPUT` for the audit
+     record, but the client saw 500 `INTERNAL`. → **Bug, fixed**: added
+     the matching case. Regression-tested in the new `errors_test.go`'s
+     `TestMapError_ResourceInvalidInput`.
+  3. `getOperationHandler` authorized against the Operation's own resource
+     ID, which nothing ever grants a Resource-scope `RoleAssignment`
+     against — a caller with only a narrow Resource-scope grant on the
+     resource the original long-running action targeted (sufficient to
+     start it) got `403 POLICY_DENIED` polling the resulting Operation. →
+     **Bug, fixed**: now authorizes against `Spec.TargetResourceIDs[0]`
+     (falling back to `uuid.Nil`/Organization-scope for a creation-style
+     action with no target). Regression-tested in
+     `routes_operations_test.go`'s
+     `TestGetOperationHandler_AuthorizesAgainstTargetResource`.
+  4. `getApplicationStatusHandler` never checked the fetched resource's
+     Kind before dispatching, unlike `invokeGenericHandler`'s own guard —
+     investigated and found not currently exploitable
+     (`vslice.GetApplicationStatus`'s Handler independently re-checks Kind
+     and rejects), but still a route-level inconsistency worth closing for
+     defense-in-depth. → **Bug, fixed**: added the same Kind guard
+     `invokeGenericHandler` already has. Regression-tested in the new
+     `routes_resources_test.go`'s
+     `TestGetApplicationStatusHandler_RejectsWrongKind` (and
+     `..._Succeeds`, confirming the guard doesn't over-reach).
+  5. `invokeAndRespond` stored an idempotency record for every response
+     status, including 5xx — a transient server error would be
+     permanently replayed for every future request carrying the same
+     Idempotency-Key instead of allowing a legitimate retry. → **Bug,
+     fixed**: only responses below 500 are stored now. Regression-tested
+     in `routes_resources_test.go`'s
+     `TestInvokeAndRespond_DoesNotCacheServerErrors` (a Handler that
+     always fails is called twice with the same key, proving the second
+     request re-executes rather than replaying a cached 500).
+
 ---
