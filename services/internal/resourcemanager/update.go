@@ -43,7 +43,7 @@ func UpdateResource(mgr *Manager, repo resource.Repository, specs *SpecRegistry)
 		}
 
 		if len(in.Spec) > 0 {
-			if err := specs.Validate(ctx, current.Metadata.Kind, in.Spec); err != nil {
+			if err := specs.Validate(ctx, current, in.Spec); err != nil {
 				return action.HandlerResult{}, err
 			}
 		}

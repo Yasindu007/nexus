@@ -3,6 +3,7 @@ package resourcemanager
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -14,10 +15,15 @@ import (
 // to catch a malformed diff before it's persisted, not full business-rule
 // validation (that belongs to each kind's own named Action, e.g.
 // ScaleApplication's domain checks, before it calls Manager.UpdateResource).
+// current is the Resource being validated as it exists today (before the
+// diff is applied) — schemas that need to check a reference against the
+// Resource's own immutable fields (e.g. its OrganizationID) use this rather
+// than re-deriving it, since UpdateResource is the only caller and it
+// already has the current Resource in hand.
 type SpecSchema interface {
 	// Validate returns a resource.ErrInvalidInput-wrapped error if raw
 	// fails this kind's structural rules.
-	Validate(ctx context.Context, raw json.RawMessage) error
+	Validate(ctx context.Context, current resource.Resource, raw json.RawMessage) error
 }
 
 // SpecRegistry maps a Kind to its SpecSchema. The generic UpdateResource
@@ -49,24 +55,29 @@ func (r *SpecRegistry) Register(kind resource.Kind, s SpecSchema) {
 	r.schemas[kind] = s
 }
 
-// Validate runs kind's registered SpecSchema against raw, or succeeds
-// trivially if kind has none registered.
-func (r *SpecRegistry) Validate(ctx context.Context, kind resource.Kind, raw json.RawMessage) error {
-	s, ok := r.schemas[kind]
+// Validate runs current.Metadata.Kind's registered SpecSchema against raw,
+// or succeeds trivially if that kind has none registered.
+func (r *SpecRegistry) Validate(ctx context.Context, current resource.Resource, raw json.RawMessage) error {
+	s, ok := r.schemas[current.Metadata.Kind]
 	if !ok {
 		return nil
 	}
-	return s.Validate(ctx, raw)
+	return s.Validate(ctx, current, raw)
 }
 
-// environmentSpecSchema validates Environment's Spec structurally:
-// ProjectID must be a well-formed, non-nil UUID. Whether that Project
-// actually exists and belongs to the same Organization is
-// CreateEnvironment's own job — a stateless schema has no repo.Get to
-// check existence with.
-type environmentSpecSchema struct{}
+// environmentSpecSchema validates Environment's Spec: ProjectID must be a
+// well-formed, non-nil UUID referring to an existing Project in the same
+// Organization as the Environment being validated (current.Metadata.
+// OrganizationID) — the same cross-org check CreateEnvironment performs at
+// creation time, re-run here so UpdateResource can't be used to silently
+// repoint an existing Environment's projectId at a different Organization's
+// Project (security-review finding: SpecSchema previously only checked
+// ProjectID was a non-nil UUID, leaving this exact bypass open).
+type environmentSpecSchema struct {
+	repo resource.Repository
+}
 
-func (environmentSpecSchema) Validate(_ context.Context, raw json.RawMessage) error {
+func (s environmentSpecSchema) Validate(ctx context.Context, current resource.Resource, raw json.RawMessage) error {
 	var spec struct {
 		ProjectID uuid.UUID `json:"projectId"`
 	}
@@ -76,6 +87,20 @@ func (environmentSpecSchema) Validate(_ context.Context, raw json.RawMessage) er
 	if spec.ProjectID == uuid.Nil {
 		return fmt.Errorf("%w: spec.projectId is required", resource.ErrInvalidInput)
 	}
+
+	project, err := s.repo.Get(ctx, spec.ProjectID)
+	if err != nil {
+		if errors.Is(err, resource.ErrNotFound) {
+			return fmt.Errorf("%w: spec.projectId does not exist", resource.ErrInvalidInput)
+		}
+		return err
+	}
+	if project.Metadata.Kind != ProjectKind {
+		return fmt.Errorf("%w: spec.projectId does not refer to a Project", resource.ErrInvalidInput)
+	}
+	if project.Metadata.OrganizationID != current.Metadata.OrganizationID {
+		return fmt.Errorf("%w: spec.projectId does not belong to this organization", resource.ErrInvalidInput)
+	}
 	return nil
 }
 
@@ -83,7 +108,7 @@ func (environmentSpecSchema) Validate(_ context.Context, raw json.RawMessage) er
 // non-empty.
 type databaseSpecSchema struct{}
 
-func (databaseSpecSchema) Validate(_ context.Context, raw json.RawMessage) error {
+func (databaseSpecSchema) Validate(_ context.Context, _ resource.Resource, raw json.RawMessage) error {
 	var spec struct {
 		Engine string `json:"engine"`
 	}
@@ -97,12 +122,12 @@ func (databaseSpecSchema) Validate(_ context.Context, raw json.RawMessage) error
 }
 
 // NewDefaultSpecRegistry returns a SpecRegistry with every kind Resource
-// Manager currently has a structural schema for (Environment, Database).
-// Organization and Project are deliberately unregistered — see SpecRegistry's
-// own doc comment.
-func NewDefaultSpecRegistry() *SpecRegistry {
+// Manager currently has a schema for (Environment, Database). Organization
+// and Project are deliberately unregistered — see SpecRegistry's own doc
+// comment. repo is used by environmentSpecSchema's existence/same-org check.
+func NewDefaultSpecRegistry(repo resource.Repository) *SpecRegistry {
 	r := NewSpecRegistry()
-	r.Register(EnvironmentKind, environmentSpecSchema{})
+	r.Register(EnvironmentKind, environmentSpecSchema{repo: repo})
 	r.Register(DatabaseKind, databaseSpecSchema{})
 	return r
 }

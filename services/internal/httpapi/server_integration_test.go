@@ -107,7 +107,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 		t.Fatalf("vslice.RegisterAll: %v", err)
 	}
 	mgr := resourcemanager.NewManager(resources, outboxpg.NewWriter())
-	if err := resourcemanager.RegisterAll(reg, mgr, resources, resourcemanager.NewDefaultSpecRegistry(), resourcemanager.NewNoProviderResolver()); err != nil {
+	if err := resourcemanager.RegisterAll(reg, mgr, resources, resourcemanager.NewDefaultSpecRegistry(resources), resourcemanager.NewNoProviderResolver()); err != nil {
 		t.Fatalf("resourcemanager.RegisterAll: %v", err)
 	}
 

@@ -95,7 +95,7 @@ func main() {
 		os.Exit(1)
 	}
 	resourceMgr := resourcemanager.NewManager(resources, outboxpg.NewWriter())
-	specs := resourcemanager.NewDefaultSpecRegistry()
+	specs := resourcemanager.NewDefaultSpecRegistry(resources)
 	if err := resourcemanager.RegisterAll(reg, resourceMgr, resources, specs, resourcemanager.NewNoProviderResolver()); err != nil {
 		logger.Error("failed to register resource manager actions", "error", err)
 		os.Exit(1)

@@ -33,7 +33,7 @@ func TestUpdateResource_UpdatesNameAndEnqueuesEvent(t *testing.T) {
 		t.Fatalf("CreateResource: %v", err)
 	}
 
-	handler := UpdateResource(mgr, repo, NewDefaultSpecRegistry())
+	handler := UpdateResource(mgr, repo, NewDefaultSpecRegistry(repo))
 	result, err := handler(ctx, testInvocation(created.Metadata.ResourceID, created.Metadata.ResourceVersion, `{"name":"proj-1-renamed"}`))
 	if err != nil {
 		t.Fatalf("UpdateResource handler: %v", err)
@@ -61,7 +61,7 @@ func TestUpdateResource_InvalidSpecRejected(t *testing.T) {
 		t.Fatalf("CreateResource: %v", err)
 	}
 
-	handler := UpdateResource(mgr, repo, NewDefaultSpecRegistry())
+	handler := UpdateResource(mgr, repo, NewDefaultSpecRegistry(repo))
 	_, err = handler(ctx, testInvocation(created.Metadata.ResourceID, created.Metadata.ResourceVersion, `{"spec":{"projectId":""}}`))
 	if !errors.Is(err, resource.ErrInvalidInput) {
 		t.Fatalf("UpdateResource with invalid spec: got %v, want resource.ErrInvalidInput", err)
