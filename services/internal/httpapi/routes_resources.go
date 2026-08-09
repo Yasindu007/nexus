@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/nexus-cloud-platform/nexus/internal/dispatcher"
+	"github.com/nexus-cloud-platform/nexus/internal/vslice"
 )
 
 // longRunningView is the wire shape of a 202 Accepted response (API
@@ -95,6 +96,20 @@ func (s *Server) getApplicationStatusHandler(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		status, code, details := mapError(err)
 		writeErrorResponse(w, status, code, err.Error(), "", details)
+		return
+	}
+	// Defense-in-depth, mirroring invokeGenericHandler's own kind guard
+	// below: dispatcher.Invoke never checks Definition.TargetKinds against
+	// the actual fetched resource, so without this a Resource-scope grant
+	// on some non-Application resource with this exact ID could have
+	// policy.Evaluate match at ScopeResource here. vslice.GetApplicationStatus's
+	// own Handler already re-checks Kind and rejects with RESOURCE_NOT_FOUND
+	// (code-review finding: not currently exploitable because of that,
+	// but relying solely on each individual Handler to self-defend is
+	// fragile — this route should fail the same way every other
+	// kind-scoped route does).
+	if target.Metadata.Kind != vslice.ApplicationKind {
+		writeErrorResponse(w, http.StatusNotFound, "RESOURCE_NOT_FOUND", "resource kind mismatch for applications", "", nil)
 		return
 	}
 
@@ -227,7 +242,15 @@ func (s *Server) invokeAndRespond(w http.ResponseWriter, r *http.Request, req di
 	status, body := s.buildInvokeResponseBytes(result, err)
 	writeRaw(w, status, body)
 
-	if idemKey != "" {
+	// A 5xx response is the platform's own failure, not a durable outcome of
+	// the request — caching it would permanently replay a transient error
+	// (e.g. a DB write blip surfaced as 500 INTERNAL) for every future
+	// request carrying this key, defeating the retry semantics
+	// Idempotency-Key exists to support (code-review finding). Only a
+	// response the platform actually stands behind (2xx/4xx — including a
+	// deliberate deny like 403 POLICY_DENIED, which is a real, repeatable
+	// outcome of the request as given) is cached.
+	if idemKey != "" && status < http.StatusInternalServerError {
 		if storeErr := s.idempotency.Store(r.Context(), idemKey, req.ActionType, callerSubjectID, req.OrganizationID, req.TargetResourceID, status, body); storeErr != nil {
 			s.logger.Error("failed to store idempotency record", "error", storeErr)
 		}

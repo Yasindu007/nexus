@@ -26,6 +26,15 @@ func mapError(err error) (status int, code string, details []errorDetail) {
 		return http.StatusBadRequest, "INVALID_INPUT", d
 	case errors.Is(err, dispatcher.ErrInvalidInput):
 		return http.StatusBadRequest, "INVALID_INPUT", nil
+	case errors.Is(err, resource.ErrInvalidInput):
+		// Distinct sentinel from dispatcher.ErrInvalidInput above (a
+		// business-rule validation failure from a synchronous Handler, not
+		// the schema-level check dispatcher.Invoke does before dispatch)
+		// but the same wire code — dispatcher.go's errorCodeFor already
+		// labels it INVALID_INPUT for the audit record; this case keeps
+		// the client-facing response in sync instead of falling through to
+		// 500 INTERNAL (code-review finding).
+		return http.StatusBadRequest, "INVALID_INPUT", nil
 	case errors.Is(err, identity.ErrUnauthenticated):
 		return http.StatusUnauthorized, "UNAUTHENTICATED", nil
 	case errors.Is(err, dispatcher.ErrPolicyDenied):
@@ -35,6 +44,13 @@ func mapError(err error) (status int, code string, details []errorDetail) {
 	case errors.Is(err, resource.ErrNotFound):
 		return http.StatusNotFound, "RESOURCE_NOT_FOUND", nil
 	case errors.As(err, &verErr):
+		return http.StatusConflict, "RESOURCE_VERSION_CONFLICT", nil
+	case errors.Is(err, dispatcher.ErrPreconditionRequired):
+		// Same wire code as an actual version mismatch above — API
+		// Standards names no separate code for "no version supplied" vs.
+		// "wrong version supplied", and the client's correct remediation
+		// (re-read, retry with the current resourceVersion) is identical
+		// either way.
 		return http.StatusConflict, "RESOURCE_VERSION_CONFLICT", nil
 	case errors.Is(err, operation.ErrNotCancellable), errors.Is(err, operation.ErrAlreadyTerminal):
 		return http.StatusUnprocessableEntity, "ACTION_NOT_CANCELLABLE", nil

@@ -16,12 +16,13 @@ type CreateInput struct {
 	Kind Kind
 
 	// ResourceID lets a caller pre-generate the identity a Resource will be
-	// created with — nil means "generate one," the default for every kind.
-	// This exists solely for self-referential kinds where §2.1 requires
-	// OrganizationID to equal the Resource's own ResourceID (e.g.
-	// Organization) — the caller can't know a Repository-generated ID before
-	// Create returns, so it must supply one instead. Every other kind should
-	// leave this nil.
+	// created with — nil means "generate one," the default for every kind. A
+	// non-nil pointer must not point at uuid.Nil (Validate rejects it): that
+	// value is reserved elsewhere as the "no target" sentinel. This exists
+	// solely for self-referential kinds where §2.1 requires OrganizationID
+	// to equal the Resource's own ResourceID (e.g. Organization) — the
+	// caller can't know a Repository-generated ID before Create returns, so
+	// it must supply one instead. Every other kind should leave this nil.
 	ResourceID     *uuid.UUID
 	OrganizationID uuid.UUID
 	Name           string
@@ -52,6 +53,15 @@ type CreateInput struct {
 func (in CreateInput) Validate() error {
 	if in.Kind == "" {
 		return fmt.Errorf("%w: kind is required", ErrInvalidInput)
+	}
+	if in.ResourceID != nil && *in.ResourceID == uuid.Nil {
+		// A non-nil pointer to uuid.Nil is a caller mistake, not "generate
+		// one for me" (that's what a nil pointer means) — persisting it
+		// verbatim would collide with the platform's "no target" sentinel
+		// used elsewhere (e.g. dispatcher.InvokeRequest.TargetResourceID),
+		// breaking target/idempotency-key scoping for that resource
+		// (code-review finding).
+		return fmt.Errorf("%w: resourceId must not be uuid.Nil", ErrInvalidInput)
 	}
 	if in.OrganizationID == uuid.Nil {
 		return fmt.Errorf("%w: organizationId is required", ErrInvalidInput)

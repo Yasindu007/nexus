@@ -61,19 +61,35 @@ func (e *Engine) assignmentsForCaller(ctx context.Context, caller identity.Ident
 	return specs, nil
 }
 
-// matchScope looks for an assignment granting scopeType/scopeResourceID that
-// is capable of invoking def, returning the resulting Decision if found.
-func matchScope(assignments []RoleAssignmentSpec, scopeType ScopeType, scopeResourceID uuid.UUID, def action.Definition) (Decision, bool) {
+// matchScope looks at every assignment granting scopeType/scopeResourceID
+// (there may be more than one). matched reports whether at least one such
+// assignment exists, regardless of whether any of them actually grants def —
+// the caller (Evaluate) must treat matched=true as authoritative and not
+// fall through to a broader scope, even when the returned Decision denies
+// (Core Resource Model §7: "applies the most specific explicit grant
+// found... broader scopes don't override a more specific grant" — a
+// matched-but-insufficient scope is still the most specific grant found).
+// matched=false means no assignment exists at this exact scope at all, the
+// only case where falling through to a broader scope is correct.
+func matchScope(assignments []RoleAssignmentSpec, scopeType ScopeType, scopeResourceID uuid.UUID, def action.Definition) (decision Decision, matched bool) {
+	var lastRole RoleName
 	for _, a := range assignments {
 		if a.ScopeType != scopeType || a.ScopeResourceID != scopeResourceID {
 			continue
 		}
-		if !roleCanInvoke(a.Role, def) {
-			continue
+		matched = true
+		if roleCanInvoke(a.Role, def) {
+			return Decision{
+				Allowed:     true,
+				MatchedRule: fmt.Sprintf("RoleAssignment(role=%s, scope=%s:%s)", a.Role, scopeType, scopeResourceID),
+			}, true
 		}
+		lastRole = a.Role
+	}
+	if matched {
 		return Decision{
-			Allowed:     true,
-			MatchedRule: fmt.Sprintf("RoleAssignment(role=%s, scope=%s:%s)", a.Role, scopeType, scopeResourceID),
+			Allowed: false,
+			Reason:  fmt.Sprintf("RoleAssignment(role=%s, scope=%s:%s) does not grant this action", lastRole, scopeType, scopeResourceID),
 		}, true
 	}
 	return Decision{}, false

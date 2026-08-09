@@ -113,6 +113,17 @@ func (d *Dispatcher) Invoke(ctx context.Context, req InvokeRequest) (InvokeResul
 		}
 	}
 
+	// A mutating action targeting an existing Resource must supply If-Match
+	// (API Standards §4) — reject explicitly here rather than defaulting to
+	// ExpectedVersion 0 below, which would silently fail CAS against any
+	// real resource instead of reporting the actual problem (code-review
+	// finding). Creation actions (TargetResourceID == uuid.Nil) and Queries
+	// never CAS, so neither needs a version at all.
+	if req.TargetResourceID != uuid.Nil && !def.IsQuery && req.ExpectedVersion == nil {
+		d.appendAudit(ctx, actionID, def, req.Caller, req.OrganizationID, req.TargetResourceID, audit.DecisionDeny, "If-Match header required", nil, "RESOURCE_VERSION_CONFLICT")
+		return InvokeResult{ActionID: actionID}, fmt.Errorf("%w: %s requires If-Match against an existing resource", ErrPreconditionRequired, req.ActionType)
+	}
+
 	decision, err := d.policy.Evaluate(ctx, req.Caller, def, req.OrganizationID, req.TargetResourceID)
 	if err != nil {
 		// A Policy Engine error (e.g. the underlying RoleAssignment list query
@@ -224,6 +235,20 @@ func (d *Dispatcher) runAsync(def action.Definition, inv action.Invocation, opID
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), asyncHandlerTimeout)
 	defer cancel()
+
+	// Mark Running before invoking the Handler so a poller observes the
+	// documented Pending -> Running -> terminal lifecycle
+	// (operation.Tracker's own TestTracker_PhaseTransitions) instead of
+	// jumping straight from Pending to a terminal phase (code-review
+	// finding). Best-effort: a failure here is logged, not fatal -- the
+	// Handler's actual work isn't gated on this bookkeeping call
+	// succeeding, and opVersion is left as-is so the subsequent
+	// Complete/Fail CAS still targets a version the Operation actually has.
+	if running, err := d.ops.MarkRunning(ctx, opID, opVersion, 0); err != nil {
+		d.logger.Error("failed to mark operation running", "operationId", opID, "error", err)
+	} else {
+		opVersion = running.Metadata.ResourceVersion
+	}
 
 	result, err := def.Handler(ctx, inv)
 
