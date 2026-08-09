@@ -44,6 +44,7 @@ record.
 | `resourceId` | UUID | No | Platform-generated at creation. Never derived from name or any external identifier (Stable Internal Identity principle). |
 | `kind` | enum | No | Which Resource kind this is (Section 3). Fixed at creation. |
 | `organizationId` | UUID ref | No | Tenant scope (D-003, D-016). For the `Organization` kind itself, this equals its own `resourceId`. |
+| `parentResourceId` | UUID ref | No | The Resource's immediate containing parent (D-024) — e.g. an Environment's parent is its Project. Defaults to `organizationId` for Resources with no finer-grained parent. Narrower than Resource Graph traversal (D-018): a single containment reference for envelope-level concerns (name uniqueness below, RBAC scope-walk), not a general relationship model. |
 | `name` | string | Yes | Human display name. Unique within its parent scope, not globally. Never used as a foreign key or identity (Stable Internal Identity principle) — renaming must never break a relationship. |
 | `labels` | map<string,string> | Yes | User-defined, searchable metadata (filtering, grouping). |
 | `annotations` | map<string,string> | Yes | System/platform metadata, not intended for user search. |

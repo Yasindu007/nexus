@@ -677,3 +677,84 @@ reduced-capability architecture path, not to small deployments.
   what OQ-015 asked.
 
 ---
+
+## D-024 — Resource Envelope Parent Scope
+
+**Status:** Accepted
+
+**Decision:** The base Resource envelope's `Metadata` (Core Resource Model
+§2.1) gains a `parentResourceId` field, identifying a Resource's immediate
+containing parent (e.g. an Environment's parent is its Project). Callers
+that don't set it default to their `organizationId` — the same scoping
+every existing Resource already has today, so no existing caller changes.
+This is an Implication of D-006 (Common Resource Model), the same way
+D-011 added `managementMode` to the envelope: an additive field, not a
+supersession of D-006's shape, which was always described by category
+("identity, tenant scope, ownership, labels/metadata, status, audit
+trail"), never as a closed field list.
+
+**Rationale:** Core Resource Model §8 requires Resource name uniqueness
+"within its immediate parent scope" — e.g. two Environments named `dev` in
+two different Projects of the same Organization are legitimate, but
+Step 1's schema only enforces the coarser `(organizationId, kind, name)`
+uniqueness, which rejects the second one. This is an active correctness
+gap, not speculative hardening, and Resource Manager (Step 5) owns closing
+it per `RESOURCE_MANAGER.md` §2's "enforce base-envelope validation...
+name uniqueness within parent scope."
+
+A generic envelope field was chosen over the alternative (a purely
+app-layer check against per-kind, spec-embedded parent references,
+leaving the envelope and schema untouched) because it also serves two
+other known near-term needs without a further schema change:
+`policy.Engine`'s RBAC scope-walk (Team/Project/Environment-scoped
+`RoleAssignment`s are already storable but nothing walks them yet, pending
+real parent-chain data) and the Resource Graph (Step 6, D-018), which
+needs parent/child edges as one of its relationship types. An app-layer-only
+check would also leave a real race window: a concurrent create between the
+check and the insert could still slip past the coarser DB constraint,
+so the underlying bug wouldn't actually be fixed, only narrowed.
+
+**Scope, explicitly bounded against D-018 (Unified Resource Graph):**
+`parentResourceId` is a single "immediate containment parent" reference for
+envelope-level concerns (name uniqueness, RBAC scope-walk) — analogous to
+Kubernetes' `ownerReferences` — not a competing relationship model.
+`RESOURCE_MANAGER.md` already excludes "Resource Graph traversal/edges
+(D-018)" from Resource Manager's ownership; this decision doesn't change
+that boundary. Resource Graph (Step 6) will consume `parentResourceId` as
+one input among the many typed edges it builds (`Application → Deployment
+→ Pods → Database → Secrets → Ingress → Domain → Certificate → Incidents`,
+D-018's own example) — it is not replaced by this field.
+
+**Supersedes:** an informal guess in `IMPLEMENTATION_NOTES.md` (2026-07-06,
+Step 1), which predicted this gap would be resolved "not by adding a
+generic `parentId` field to the base envelope." That was an implementation
+note, not a prior Decision Log entry, so nothing here is a formal
+supersession in the D-0NN sense — but the note is moved to
+`IMPLEMENTATION_NOTES.md`'s Resolved section, pointing at this entry,
+rather than left to silently contradict it.
+
+**Implications:**
+- `resource.Metadata` gains `ParentResourceID uuid.UUID`; `Core Resource
+  Model` §2.1's envelope table should note this field alongside
+  `organizationId`.
+- `resource.CreateInput` gains an optional `ParentResourceID` — unset
+  defaults to `OrganizationID`, so every existing caller (`operation.
+  Tracker`, `vslice`'s remaining handlers, `cpactions`) needs zero code
+  changes and keeps today's effective `(organizationId, kind, name)`
+  scoping.
+- The Postgres unique index moves from `(organization_id, kind, name)` to
+  `(organization_id, kind, name, parent_resource_id)` — an
+  implementation-tier migration, not decided here.
+- Resource Manager (Step 5) is the first real setter, for Environment →
+  its Project.
+- No new Glossary term — this is a new field on the already-defined
+  "Resource" term, not a new concept in the ubiquitous language.
+- `ARCHITECTURE_KNOWLEDGE_BASE.md` §3's domain-hierarchy diagram already
+  depicts this exact parent-child nesting (Organization → Team/Project →
+  Environment → Application) — this formalizes an already-established
+  mental model into a real field; the AKB needs no correction.
+- Went through `architecture-review-checklist` before this entry (full
+  pass, all items — no Principle or Decision conflicts, D-006/D-011
+  precedent confirmed, D-018 boundary confirmed non-overlapping).
+
+---

@@ -27,20 +27,6 @@
 
 ## Open observations
 
-- **2026-07-06** — Step 1 (Resource envelope & persistence). Core Resource
-  Model §2.1's Metadata table has no generic `parentId` field, but §8 wants
-  Resource name uniqueness scoped to the "immediate parent" — which is finer
-  than the one universal tenant field the envelope carries
-  (`organizationId`). Per-kind parent references live inside each kind's own
-  `spec`, which is deferred to Resource Manager (Step 5), so the generic
-  `internal/resource/postgres` Repository built in Step 1 can only enforce
-  the coarser `(organizationId, kind, name)` uniqueness among non-deleted
-  rows as a safe default (see the partial unique index in
-  `db/migrations/0001_create_resources_table.up.sql`). Initial category
-  guess: Implementation detail — likely resolved by Resource Manager (Step 5)
-  layering finer-grained, kind-aware uniqueness on top of this generic
-  floor, not by adding a generic `parentId` field to the base envelope.
-
 - **2026-07-19** — Step 2 (Control Plane). `policy.Engine`'s RBAC scope-walk
   only resolves `Organization` and specific-`Resource` scope; `Team`/
   `Project`/`Environment` scopes are representable in `RoleAssignmentSpec`
@@ -228,6 +214,21 @@
 _(triaged entries move here with their disposition: Bug / Implementation
 detail / Technology choice / Architectural gap → \[document, section\]
 if the last one)_
+
+- **2026-07-06** — Step 1 (Resource envelope & persistence). Core Resource
+  Model §2.1's Metadata table had no generic `parentId` field, but §8 wants
+  Resource name uniqueness scoped to the "immediate parent" — finer than
+  the one universal tenant field the envelope carried (`organizationId`).
+  Initial guess (logged here at the time): likely resolved by Resource
+  Manager (Step 5) layering finer-grained uniqueness on top of the generic
+  floor, "not by adding a generic `parentId` field to the base envelope."
+  → **Architectural gap, resolved the other way** — **D-024** (Resource
+  Envelope Parent Scope), decided during Step 5 planning, adds
+  `parentResourceId` to the base envelope after all (via
+  `architecture-review-checklist` + this Decision), specifically because a
+  generic field also serves `policy.Engine`'s RBAC scope-walk and the
+  Resource Graph (Step 6) without further schema changes — see D-024 for
+  the full reasoning and its explicit scoping against D-018.
 
 - **2026-08-09** — Step 4 (Event Bus), found by CodeRabbit's PR review.
   `event_log.sequence` (`GENERATED ALWAYS AS IDENTITY`) is allocated at
