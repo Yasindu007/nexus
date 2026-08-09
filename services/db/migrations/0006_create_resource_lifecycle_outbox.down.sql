@@ -1,0 +1,2 @@
+DROP INDEX resource_lifecycle_outbox_created_at_idx;
+DROP TABLE resource_lifecycle_outbox;

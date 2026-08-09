@@ -207,6 +207,26 @@
   pattern (single-event-at-a-time vs. genuinely concurrent batches) is
   known — rather than guessing the right shape now.
 
+- **2026-08-09** — Step 5 (Resource Manager). The approved Step 5 plan's
+  outbox design specified `outbox/postgres.Relay` using
+  `SELECT ... FOR UPDATE SKIP LOCKED` with a transaction held across each
+  batch row's `Publish()` call. Implemented instead with no locking clause
+  at all (a plain `SELECT ... ORDER BY created_at LIMIT $1`, no transaction
+  held across `Publish`): holding a Relay transaction open while each row's
+  `Publish()` call opens its own nested transaction against the same pool
+  (`eventbus/postgres.EventBus.Publish`'s advisory-lock mechanism) risked
+  connection-pool exhaustion under a small pool size. `SKIP LOCKED`
+  protection only matters once more than one `Relay` instance can poll the
+  same table concurrently; Step 5 runs exactly one `Relay.Run` goroutine in
+  the single `cmd/controlplane` process — the same single-process scope
+  `internal/reconcile.Loop` is built around — so no two passes ever overlap
+  by construction. Initial category guess: Implementation detail (a
+  scoped-down concurrency-safety mechanism matching Step 5's actual
+  deployment topology, not a new architectural gap) — real claim/lease
+  locking becomes necessary the moment a second `Relay` instance exists
+  (horizontal scaling), at which point it's a straightforward addition to
+  this same `Relay`, not a redesign.
+
 ---
 
 ## Resolved
