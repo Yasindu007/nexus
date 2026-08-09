@@ -7,6 +7,21 @@
 // and persistence boundary — this package is the one place in the codebase
 // that's allowed to know what an Organization/Project/Environment/Database
 // actually is.
+//
+// Open question: UpdateResource and ArchiveResource are, per
+// RESOURCE_MANAGER.md §5, "not meant to be called directly by end users —
+// they're the primitives a context's own named Action (ScaleApplication,
+// say) invokes internally after its own domain validation." As of Step 5
+// there is no such internal caller yet (Deployment Engine, Step 8+, is
+// expected to be the first), and no second, gated "internal-only action"
+// invocation path exists in action.Catalog/dispatcher.Dispatcher — building
+// one now would be speculative machinery for a caller that doesn't exist
+// (CLAUDE.md). Both are registered as ordinary Platform Actions today, so
+// nothing currently stops an external caller from invoking either directly
+// through the generic HTTP route, contrary to their documented intent —
+// enforced only by documentation and RBAC convention, not the runtime.
+// Revisit via decision-log-entry once a real internal caller exists and the
+// right shape for gating direct invocation is actually known.
 package resourcemanager
 
 import (
