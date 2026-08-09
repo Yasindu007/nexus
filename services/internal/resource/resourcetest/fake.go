@@ -34,7 +34,10 @@ func New() *Repository {
 	return &Repository{items: make(map[uuid.UUID]resource.Resource)}
 }
 
-var _ resource.Repository = (*Repository)(nil)
+var (
+	_ resource.Repository = (*Repository)(nil)
+	_ resource.TxRunner   = (*Repository)(nil)
+)
 
 func cloneResource(r resource.Resource) resource.Resource {
 	out := r
@@ -247,6 +250,42 @@ func (r *Repository) Delete(ctx context.Context, resourceID uuid.UUID, expectedV
 
 	r.items[resourceID] = cloneResource(updated)
 	return cloneResource(updated), nil
+}
+
+// RunInTx implements resource.TxRunner for tests: no real transaction
+// exists, so atomicity is simulated by snapshotting the map before fn runs
+// and restoring it if fn returns an error — enough for
+// resourcemanager.Manager's unit tests to assert "a failed step means
+// nothing was written," without a real Postgres instance. The lock is
+// released while fn runs (fn typically calls back into this same
+// Repository's other methods, which would deadlock against a
+// non-reentrant sync.Mutex otherwise) — this makes the simulation
+// best-effort under concurrent access, not a real isolation guarantee;
+// fine for the single-goroutine-per-test usage this fake is built for.
+func (r *Repository) RunInTx(ctx context.Context, fn func(ctx context.Context, txRepo resource.Repository, exec resource.Executor) error) error {
+	r.mu.Lock()
+	snapshot := make(map[uuid.UUID]resource.Resource, len(r.items))
+	for id, res := range r.items {
+		snapshot[id] = cloneResource(res)
+	}
+	r.mu.Unlock()
+
+	if err := fn(ctx, r, noopExecutor{}); err != nil {
+		r.mu.Lock()
+		r.items = snapshot
+		r.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// noopExecutor discards every write — resourcetest's RunInTx has no real
+// outbox table to enlist a write into; outboxtest.Writer (internal/outbox)
+// is the fake that actually records enqueued events for assertions.
+type noopExecutor struct{}
+
+func (noopExecutor) Exec(ctx context.Context, sql string, args ...any) (int64, error) {
+	return 0, nil
 }
 
 func (r *Repository) List(ctx context.Context, opts resource.ListOptions) (resource.ListResult, error) {

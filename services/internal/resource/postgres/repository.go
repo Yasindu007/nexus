@@ -22,20 +22,41 @@ import (
 
 const uniqueViolationCode = "23505"
 
+// querier is the subset of *pgxpool.Pool's and pgx.Tx's methods this package
+// actually calls — satisfied by both, so every query method below can run
+// identically whether Repository is backed directly by the pool or by an
+// in-flight transaction started by RunInTx (tx.go).
+type querier interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // Repository is a PostgreSQL-backed resource.Repository — the only concrete
 // implementation in Step 1. The interface exists so a future implementation
 // (or a test fake) can be substituted without any caller change.
+//
+// pool is non-nil only on a Repository returned by New — it's what lets
+// RunInTx (tx.go) start a real transaction. A Repository RunInTx hands to
+// its callback has pool == nil (there is no nested-transaction support) and
+// db set to the in-flight pgx.Tx instead; every query method below reads
+// through db, never pool, so both shapes behave identically except for
+// whether RunInTx itself is callable.
 type Repository struct {
 	pool *pgxpool.Pool
+	db   querier
 }
 
 // New returns a Repository backed by the given connection pool. The caller
 // owns the pool's lifecycle, including closing it.
 func New(pool *pgxpool.Pool) *Repository {
-	return &Repository{pool: pool}
+	return &Repository{pool: pool, db: pool}
 }
 
-var _ resource.Repository = (*Repository)(nil)
+var (
+	_ resource.Repository = (*Repository)(nil)
+	_ resource.TxRunner   = (*Repository)(nil)
+)
 
 func (r *Repository) Create(ctx context.Context, in resource.CreateInput) (resource.Resource, error) {
 	if err := in.Validate(); err != nil {
@@ -61,7 +82,7 @@ func (r *Repository) Create(ctx context.Context, in resource.CreateInput) (resou
 		return resource.Resource{}, fmt.Errorf("marshal conditions: %w", err)
 	}
 
-	row := r.pool.QueryRow(ctx, insertResourceSQL,
+	row := r.db.QueryRow(ctx, insertResourceSQL,
 		id, string(in.Kind), in.OrganizationID, in.Name, labels, annotations,
 		string(in.ManagementMode), in.OwnerID, in.CreatedBy, in.CreatedBy, now, now,
 		rawOrEmptyObject(in.Spec), string(in.InitialStatus.Phase), string(in.InitialStatus.DriftStatus),
@@ -100,7 +121,7 @@ func (r *Repository) finishCASMutation(ctx context.Context, row scanner, resourc
 }
 
 func (r *Repository) Get(ctx context.Context, resourceID uuid.UUID) (resource.Resource, error) {
-	row := r.pool.QueryRow(ctx, getResourceSQL, resourceID)
+	row := r.db.QueryRow(ctx, getResourceSQL, resourceID)
 	res, err := scanResource(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -160,7 +181,7 @@ func (r *Repository) Update(ctx context.Context, in resource.UpdateInput) (resou
 		strings.Join(setClauses, ", "), idIdx, versionIdx, resourceColumns,
 	)
 
-	row := r.pool.QueryRow(ctx, query, args...)
+	row := r.db.QueryRow(ctx, query, args...)
 	return r.finishCASMutation(ctx, row, in.ResourceID, in.ExpectedVersion)
 }
 
@@ -174,7 +195,7 @@ func (r *Repository) UpdateStatus(ctx context.Context, resourceID uuid.UUID, exp
 		return resource.Resource{}, fmt.Errorf("marshal conditions: %w", err)
 	}
 
-	row := r.pool.QueryRow(ctx, updateStatusSQL,
+	row := r.db.QueryRow(ctx, updateStatusSQL,
 		string(status.Phase), string(status.DriftStatus), conditions, rawOrEmptyObject(status.StatusExtra),
 		resourceID, expectedVersion,
 	)
@@ -186,12 +207,12 @@ func (r *Repository) SetManagementMode(ctx context.Context, resourceID uuid.UUID
 		return resource.Resource{}, fmt.Errorf("%w: invalid managementMode %q", resource.ErrInvalidInput, mode)
 	}
 
-	row := r.pool.QueryRow(ctx, setManagementModeSQL, string(mode), resourceID, expectedVersion)
+	row := r.db.QueryRow(ctx, setManagementModeSQL, string(mode), resourceID, expectedVersion)
 	return r.finishCASMutation(ctx, row, resourceID, expectedVersion)
 }
 
 func (r *Repository) Delete(ctx context.Context, resourceID uuid.UUID, expectedVersion int64) (resource.Resource, error) {
-	row := r.pool.QueryRow(ctx, deleteResourceSQL, resourceID, expectedVersion, string(resource.PhaseDeleted))
+	row := r.db.QueryRow(ctx, deleteResourceSQL, resourceID, expectedVersion, string(resource.PhaseDeleted))
 	return r.finishCASMutation(ctx, row, resourceID, expectedVersion)
 }
 
@@ -244,7 +265,7 @@ func (r *Repository) List(ctx context.Context, opts resource.ListOptions) (resou
 		resourceColumns, whereClause, limitIdx,
 	)
 
-	rows, err := r.pool.Query(ctx, query, args...)
+	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
 		return resource.ListResult{}, err
 	}
@@ -276,7 +297,7 @@ func (r *Repository) List(ctx context.Context, opts resource.ListOptions) (resou
 // informative error, not a silent no-op.
 func (r *Repository) disambiguateVersionConflict(ctx context.Context, id uuid.UUID, expected int64) (resource.Resource, error) {
 	var actual int64
-	err := r.pool.QueryRow(ctx, selectVersionSQL, id).Scan(&actual)
+	err := r.db.QueryRow(ctx, selectVersionSQL, id).Scan(&actual)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return resource.Resource{}, resource.ErrNotFound
 	}
