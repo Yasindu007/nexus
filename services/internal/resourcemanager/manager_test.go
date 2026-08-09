@@ -177,3 +177,54 @@ func TestManager_SetManagementMode_EnqueuesEvent(t *testing.T) {
 		t.Fatalf("events = %+v, want create + ResourceDetached", events)
 	}
 }
+
+// TestManager_RejectsMutatingDeletedResource is the regression test for the
+// code-review finding that UpdateResource/ArchiveResource/SetManagementMode
+// could mutate an already soft-deleted Resource: the version CAS alone
+// doesn't catch a caller who legitimately holds the current, correct
+// ExpectedVersion of a Resource deleted since they last read it.
+func TestManager_RejectsMutatingDeletedResource(t *testing.T) {
+	mgr, repo, w := newTestManager()
+	ctx := context.Background()
+	orgID := uuid.New()
+
+	created, err := mgr.CreateResource(ctx, testCreateInput(orgID, "proj-1"), "ProjectCreated")
+	if err != nil {
+		t.Fatalf("CreateResource: %v", err)
+	}
+	deleted, err := repo.Delete(ctx, created.Metadata.ResourceID, created.Metadata.ResourceVersion)
+	if err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+
+	name := "renamed"
+	_, err = mgr.UpdateResource(ctx, resource.UpdateInput{
+		ResourceID: deleted.Metadata.ResourceID, ExpectedVersion: deleted.Metadata.ResourceVersion,
+		Name: &name, UpdatedBy: uuid.New(),
+	}, "ProjectUpdated")
+	if !errors.Is(err, resource.ErrInvalidInput) {
+		t.Errorf("UpdateResource on deleted resource: got %v, want resource.ErrInvalidInput", err)
+	}
+
+	_, err = mgr.ArchiveResource(ctx, deleted.Metadata.ResourceID, deleted.Metadata.ResourceVersion, "ProjectArchived")
+	if !errors.Is(err, resource.ErrInvalidInput) {
+		t.Errorf("ArchiveResource on deleted resource: got %v, want resource.ErrInvalidInput", err)
+	}
+
+	_, err = mgr.SetManagementMode(ctx, deleted.Metadata.ResourceID, deleted.Metadata.ResourceVersion, resource.ManagementModeExpertManaged, "ResourceDetached")
+	if !errors.Is(err, resource.ErrInvalidInput) {
+		t.Errorf("SetManagementMode on deleted resource: got %v, want resource.ErrInvalidInput", err)
+	}
+
+	if len(w.Events()) != 1 {
+		t.Fatalf("got %d enqueued events, want 1 (only the original create; every rejected mutation must enqueue nothing)", len(w.Events()))
+	}
+
+	unchanged, err := repo.Get(ctx, created.Metadata.ResourceID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if unchanged.Status.Phase != resource.PhaseDeleted {
+		t.Errorf("Phase = %q, want it to remain %q", unchanged.Status.Phase, resource.PhaseDeleted)
+	}
+}

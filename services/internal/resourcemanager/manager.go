@@ -90,10 +90,17 @@ func (m *Manager) CreateResource(ctx context.Context, in resource.CreateInput, e
 // RESOURCE_MANAGER.md §5 describes as "not meant to be called directly by
 // end users" — a context's own named Action (ScaleApplication, say) is
 // expected to call this internally after its own domain validation, not
-// register it as a caller-facing Action itself.
+// register it as a caller-facing Action itself. Rejects a Resource whose
+// Status.Phase is already PhaseDeleted (code-review finding: without this,
+// a caller holding the correct, current ExpectedVersion of an already
+// soft-deleted Resource could mutate it anyway — the version CAS alone
+// doesn't catch this, since the version really is current).
 func (m *Manager) UpdateResource(ctx context.Context, in resource.UpdateInput, eventType string) (resource.Resource, error) {
 	var updated resource.Resource
 	err := m.repo.RunInTx(ctx, func(ctx context.Context, txRepo resource.Repository, exec resource.Executor) error {
+		if err := rejectIfDeleted(ctx, txRepo, in.ResourceID); err != nil {
+			return err
+		}
 		var err error
 		updated, err = txRepo.Update(ctx, in)
 		if err != nil {
@@ -110,13 +117,17 @@ func (m *Manager) UpdateResource(ctx context.Context, in resource.UpdateInput, e
 // ArchiveResource transitions a Resource's Status.Phase to PhaseArchived —
 // distinct from Repository.Delete's soft-delete-to-PhaseDeleted — preserving
 // its current DriftStatus/Conditions/StatusExtra, and atomically enqueues
-// eventType alongside it.
+// eventType alongside it. Rejects a Resource whose Status.Phase is already
+// PhaseDeleted — see UpdateResource's doc comment for why.
 func (m *Manager) ArchiveResource(ctx context.Context, resourceID uuid.UUID, expectedVersion int64, eventType string) (resource.Resource, error) {
 	var archived resource.Resource
 	err := m.repo.RunInTx(ctx, func(ctx context.Context, txRepo resource.Repository, exec resource.Executor) error {
 		current, err := txRepo.Get(ctx, resourceID)
 		if err != nil {
 			return err
+		}
+		if current.Status.Phase == resource.PhaseDeleted {
+			return fmt.Errorf("%w: resource is deleted", resource.ErrInvalidInput)
 		}
 		newStatus := current.Status
 		newStatus.Phase = resource.PhaseArchived
@@ -137,10 +148,14 @@ func (m *Manager) ArchiveResource(ctx context.Context, resourceID uuid.UUID, exp
 // atomically enqueues eventType alongside it. The DetachResource/
 // AdoptResource Actions are the only intended callers — §2.1 restricts this
 // field's mutation to those two Actions, never a side effect of an ordinary
-// UpdateResource call.
+// UpdateResource call. Rejects a Resource whose Status.Phase is already
+// PhaseDeleted — see UpdateResource's doc comment for why.
 func (m *Manager) SetManagementMode(ctx context.Context, resourceID uuid.UUID, expectedVersion int64, mode resource.ManagementMode, eventType string) (resource.Resource, error) {
 	var updated resource.Resource
 	err := m.repo.RunInTx(ctx, func(ctx context.Context, txRepo resource.Repository, exec resource.Executor) error {
+		if err := rejectIfDeleted(ctx, txRepo, resourceID); err != nil {
+			return err
+		}
 		var err error
 		updated, err = txRepo.SetManagementMode(ctx, resourceID, expectedVersion, mode)
 		if err != nil {
@@ -152,6 +167,25 @@ func (m *Manager) SetManagementMode(ctx context.Context, resourceID uuid.UUID, e
 		return resource.Resource{}, err
 	}
 	return updated, nil
+}
+
+// rejectIfDeleted fetches resourceID and returns a resource.ErrInvalidInput-
+// wrapped error if it's already soft-deleted (Status.Phase == PhaseDeleted).
+// A deleted Resource is meant to be a terminal state (Repository.Delete's
+// own doc comment: "never issues a hard delete... retained, not
+// hard-deleted") — nothing about the optimistic-concurrency CAS these
+// mutation methods already perform catches a caller who legitimately holds
+// the current, correct ExpectedVersion of a Resource that happens to have
+// been deleted since they last read it.
+func rejectIfDeleted(ctx context.Context, txRepo resource.Repository, resourceID uuid.UUID) error {
+	current, err := txRepo.Get(ctx, resourceID)
+	if err != nil {
+		return err
+	}
+	if current.Status.Phase == resource.PhaseDeleted {
+		return fmt.Errorf("%w: resource is deleted", resource.ErrInvalidInput)
+	}
+	return nil
 }
 
 // lifecycleEventPayload is the automatic lifecycle event body (Core
