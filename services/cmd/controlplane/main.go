@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -32,6 +33,13 @@ func getenv(key, def string) string {
 	}
 	return def
 }
+
+// dbPingTimeout bounds how long startup waits to confirm Postgres is
+// actually reachable — pgxpool.New itself never dials, it only validates
+// the DSN, so without an explicit Ping the server would start accepting
+// HTTP traffic against a database it has never actually verified it can
+// reach (code-review finding).
+const dbPingTimeout = 10 * time.Second
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -60,6 +68,13 @@ func main() {
 	}
 	defer pool.Close()
 
+	pingCtx, pingCancel := context.WithTimeout(ctx, dbPingTimeout)
+	defer pingCancel()
+	if err := pool.Ping(pingCtx); err != nil {
+		logger.Error("postgres is not reachable", "error", err)
+		os.Exit(1)
+	}
+
 	resources := postgres.New(pool)
 	auditLog := auditpg.New(pool)
 	idemStore := idempotencypg.New(pool)
@@ -82,7 +97,18 @@ func main() {
 
 	server := httpapi.NewServer(disp, reg, ops, polEngine, resources, idResolver, idemStore, logger)
 
-	httpServer := &http.Server{Addr: addr, Handler: server.Mux()}
+	// Bounded timeouts so a slow or stalled client can't hold a connection
+	// open indefinitely (code-review finding) — values are generous enough
+	// for the Vertical Slice's synchronous handlers, which all complete
+	// near-instantly (internal/vslice's doc.go).
+	httpServer := &http.Server{
+		Addr:              addr,
+		Handler:           server.Mux(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 	logger.Info("starting controlplane HTTP server", "addr", addr)
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("http server exited", "error", err)

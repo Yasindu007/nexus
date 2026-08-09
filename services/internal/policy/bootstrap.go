@@ -75,15 +75,33 @@ func GrantRoleAssignment(ctx context.Context, repo resource.Repository, organiza
 	return existing, nil
 }
 
+// findAssignment follows every page rather than reading only the first 500
+// rows, the same fix already applied to assignmentsForCaller (a distinct
+// function, not shared code) — a single-page read would make
+// GrantRoleAssignment's idempotent-retry path incorrectly return
+// resource.ErrNotFound for a grant that actually exists past the first page
+// (code-review finding).
 func findAssignment(ctx context.Context, repo resource.Repository, organizationID uuid.UUID, name string) (resource.Resource, error) {
-	result, err := repo.List(ctx, resource.ListOptions{OrganizationID: organizationID, Kind: Kind, PageSize: 500})
-	if err != nil {
-		return resource.Resource{}, fmt.Errorf("list role assignments: %w", err)
-	}
-	for _, res := range result.Items {
-		if res.Metadata.Name == name {
-			return res, nil
+	cursor := ""
+	for {
+		result, err := repo.List(ctx, resource.ListOptions{
+			OrganizationID: organizationID,
+			Kind:           Kind,
+			PageSize:       500,
+			Cursor:         cursor,
+		})
+		if err != nil {
+			return resource.Resource{}, fmt.Errorf("list role assignments: %w", err)
 		}
+		for _, res := range result.Items {
+			if res.Metadata.Name == name {
+				return res, nil
+			}
+		}
+		if result.NextCursor == "" {
+			break
+		}
+		cursor = result.NextCursor
 	}
 	return resource.Resource{}, resource.ErrNotFound
 }

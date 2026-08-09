@@ -41,12 +41,18 @@ const bootstrapActionType = "CreateOrganization"
 //
 // Scope-walk: Core Resource Model §7 specifies a full Resource -> Environment
 // -> Project -> Organization walk, applying the most specific explicit grant
-// found. Only two levels have real data before Resource Manager (Step 5)
-// exists: the specific target Resource, and the Organization — so Evaluate
-// checks Resource-scope grants first, then falls back to Organization-scope.
-// Team/Project/Environment-scoped RoleAssignments are storable (see types.go)
-// but never matched yet; log-implementation-note candidate once Resource
-// Manager can supply real parent-chain data.
+// found — broader scopes never override a more specific one, whether that
+// specific grant allows or denies (a Resource-scope Viewer assignment must
+// not be overridden by a broader OrganizationOwner grant just because the
+// Resource-scope one didn't grant this particular action; see matchScope's
+// doc comment). Only two levels have real data before Resource Manager
+// (Step 5) exists: the specific target Resource, and the Organization — so
+// Evaluate checks Resource-scope grants first, and only falls back to
+// Organization-scope when no Resource-scope assignment exists at all for
+// this target (matchScope's matched=false), never when one exists but
+// denies. Team/Project/Environment-scoped RoleAssignments are storable (see
+// types.go) but never matched yet; log-implementation-note candidate once
+// Resource Manager can supply real parent-chain data.
 //
 // Bootstrap: CreateOrganization is a single named special case, not a
 // generic Definition.SkipPolicyCheck flag (easier to find/audit/remove) —
@@ -67,7 +73,14 @@ func (e *Engine) Evaluate(ctx context.Context, caller identity.Identity, def act
 	}
 
 	if targetResourceID != uuid.Nil {
-		if d, ok := matchScope(assignments, ScopeResource, targetResourceID, def); ok {
+		if d, matched := matchScope(assignments, ScopeResource, targetResourceID, def); matched {
+			if !d.Allowed {
+				// The most specific grant found already decided this —
+				// falling through to the broader Organization scope here
+				// would let it override a more specific denial, backwards
+				// from Core Resource Model §7's rule (code-review finding).
+				return d, nil
+			}
 			return e.gateAI(caller, def, d)
 		}
 	}
