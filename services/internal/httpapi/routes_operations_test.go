@@ -94,3 +94,51 @@ func TestGetOperationHandler_DeniesUnrelatedCaller(t *testing.T) {
 		t.Fatalf("intruder GetOperation: status = %d, want 403 POLICY_DENIED", resp.StatusCode)
 	}
 }
+
+// TestGetOperationHandler_AuthorizesAgainstTargetResource is the regression
+// test for the code-review finding that GetOperation authorized against the
+// Operation's own resource ID instead of its actual target: a caller
+// holding only a narrow Resource-scope grant on the resource the original
+// long-running action targeted (not on the Operation resource itself, which
+// nothing ever grants a RoleAssignment against, and with no
+// Organization-scope grant at all) must still be able to poll the
+// resulting Operation.
+func TestGetOperationHandler_AuthorizesAgainstTargetResource(t *testing.T) {
+	repo := resourcetest.New()
+	reg := action.NewCatalog()
+	ops := operation.NewTracker(repo)
+	pol := policy.NewEngine(repo)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	disp := dispatcher.New(reg, pol, ops, noopAuditRepo{}, eventbus.NoopPublisher{}, logger)
+	server := NewServer(disp, reg, ops, pol, repo, identity.InsecureDevResolver{}, nil, logger)
+	httpServer := httptest.NewServer(server.Mux())
+	defer httpServer.Close()
+
+	orgID := uuid.New()
+	targetResourceID := uuid.New()
+
+	callerID := uuid.New()
+	caller := identity.Identity{UserID: &callerID}
+	if _, err := policy.GrantRoleAssignment(context.Background(), repo, orgID, caller, policy.RoleContributor, policy.ScopeResource, targetResourceID); err != nil {
+		t.Fatalf("GrantRoleAssignment: %v", err)
+	}
+
+	op, err := ops.Create(context.Background(), operation.CreateInput{
+		OrganizationID: orgID, ActionType: "SomeAction", ActionID: uuid.New(),
+		TargetResourceIDs: []uuid.UUID{targetResourceID}, CreatedBy: callerID,
+	})
+	if err != nil {
+		t.Fatalf("ops.Create: %v", err)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, httpServer.URL+"/v1/operations/"+op.Metadata.ResourceID.String(), nil)
+	req.Header.Set(identity.DebugUserIDHeader, callerID.String())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GetOperation with only a Resource-scope grant on the target: status = %d, want 200", resp.StatusCode)
+	}
+}

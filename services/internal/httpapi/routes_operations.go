@@ -44,11 +44,7 @@ type operationView struct {
 	ResourceVersion   int64           `json:"resourceVersion"`
 }
 
-func toOperationView(res resource.Resource) (operationView, error) {
-	spec, err := resource.DecodeSpec[operation.Spec](res)
-	if err != nil {
-		return operationView{}, err
-	}
+func toOperationView(res resource.Resource, spec operation.Spec) (operationView, error) {
 	var extra operation.StatusExtra
 	if len(res.Status.StatusExtra) > 0 {
 		if err := json.Unmarshal(res.Status.StatusExtra, &extra); err != nil {
@@ -104,7 +100,27 @@ func (s *Server) getOperationHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	decision, err := s.policy.Evaluate(r.Context(), caller, getOperationQueryDefinition, res.Metadata.OrganizationID, opID)
+	spec, err := resource.DecodeSpec[operation.Spec](res)
+	if err != nil {
+		writeErrorResponse(w, http.StatusInternalServerError, "INTERNAL", err.Error(), "", nil)
+		return
+	}
+
+	// Authorize against the Operation's actual target resource, not the
+	// Operation's own ID — nothing ever grants a Resource-scope
+	// RoleAssignment against an Operation itself, so checking opID meant a
+	// caller with only a narrow Resource-scope grant on the resource they
+	// invoked the original action against (sufficient to start it) got
+	// POLICY_DENIED when polling the resulting Operation (code-review
+	// finding). A creation-style action has no target resource
+	// (TargetResourceIDs is empty) — uuid.Nil there falls through to
+	// Organization-scope only, same as before.
+	var authTargetID uuid.UUID
+	if len(spec.TargetResourceIDs) > 0 {
+		authTargetID = spec.TargetResourceIDs[0]
+	}
+
+	decision, err := s.policy.Evaluate(r.Context(), caller, getOperationQueryDefinition, res.Metadata.OrganizationID, authTargetID)
 	if err != nil {
 		writeErrorResponse(w, http.StatusInternalServerError, "INTERNAL", err.Error(), "", nil)
 		return
@@ -114,7 +130,7 @@ func (s *Server) getOperationHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	view, err := toOperationView(res)
+	view, err := toOperationView(res, spec)
 	if err != nil {
 		writeErrorResponse(w, http.StatusInternalServerError, "INTERNAL", err.Error(), "", nil)
 		return
