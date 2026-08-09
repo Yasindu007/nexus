@@ -234,6 +234,20 @@ func (d *Dispatcher) runAsync(def action.Definition, inv action.Invocation, opID
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), asyncHandlerTimeout)
 	defer cancel()
 
+	// Mark Running before invoking the Handler so a poller observes the
+	// documented Pending -> Running -> terminal lifecycle
+	// (operation.Tracker's own TestTracker_PhaseTransitions) instead of
+	// jumping straight from Pending to a terminal phase (code-review
+	// finding). Best-effort: a failure here is logged, not fatal -- the
+	// Handler's actual work isn't gated on this bookkeeping call
+	// succeeding, and opVersion is left as-is so the subsequent
+	// Complete/Fail CAS still targets a version the Operation actually has.
+	if running, err := d.ops.MarkRunning(ctx, opID, opVersion, 0); err != nil {
+		d.logger.Error("failed to mark operation running", "operationId", opID, "error", err)
+	} else {
+		opVersion = running.Metadata.ResourceVersion
+	}
+
 	result, err := def.Handler(ctx, inv)
 
 	evt := eventbus.Event{Type: "OperationUpdated", OperationID: &opID, OccurredAt: time.Now().UTC()}

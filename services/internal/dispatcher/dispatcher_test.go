@@ -326,6 +326,79 @@ func TestInvoke_LongRunning_CompletesAsynchronously(t *testing.T) {
 	}
 }
 
+// TestInvoke_LongRunning_TransitionsThroughRunning is the regression test
+// for the code-review finding that runAsync went straight from Pending to a
+// terminal phase, skipping PhaseRunning entirely -- a poller could never
+// observe an in-progress Operation. Uses a Handler that blocks until
+// signaled (every other test's Handler completes too fast to observe an
+// intermediate phase at all).
+func TestInvoke_LongRunning_TransitionsThroughRunning(t *testing.T) {
+	disp, repo, reg, _ := newTestDispatcher(t)
+
+	unblock := make(chan struct{})
+	handler := func(ctx context.Context, inv action.Invocation) (action.HandlerResult, error) {
+		<-unblock
+		result, _ := json.Marshal(map[string]string{"ok": "true"})
+		return action.HandlerResult{
+			Resource:         resource.Resource{Metadata: resource.Metadata{ResourceID: uuid.New(), Kind: "Application", OrganizationID: inv.OrganizationID}},
+			OperationOutcome: &action.OperationOutcome{Succeeded: true, Result: result},
+		}, nil
+	}
+	if err := reg.Register(action.Definition{
+		ActionType: "SlowAction", RiskTier: action.RiskTierLow, AIPolicy: action.AIPolicyAutoAllowed,
+		IsLongRunning: true, Handler: handler,
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+
+	caller := humanCaller()
+	orgID := uuid.New()
+	if _, err := policy.GrantRoleAssignment(context.Background(), repo, orgID, caller, policy.RoleOrganizationOwner, policy.ScopeOrganization, orgID); err != nil {
+		t.Fatalf("GrantRoleAssignment: %v", err)
+	}
+
+	result, err := disp.Invoke(context.Background(), InvokeRequest{
+		ActionType: "SlowAction", Caller: caller, OrganizationID: orgID, Input: []byte(`{}`),
+	})
+	if err != nil {
+		t.Fatalf("Invoke: %v", err)
+	}
+
+	ops := operation.NewTracker(repo)
+	deadline := time.Now().Add(2 * time.Second)
+	sawRunning := false
+	for time.Now().Before(deadline) {
+		res, err := ops.Get(context.Background(), *result.OperationID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		if res.Status.Phase == operation.PhaseRunning {
+			sawRunning = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(unblock)
+
+	if !sawRunning {
+		t.Fatal("Operation never observed PhaseRunning before completing")
+	}
+
+	// Drain to a terminal phase so the goroutine doesn't outlive the test.
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		res, err := ops.Get(context.Background(), *result.OperationID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		if operation.Terminal(res.Status.Phase) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("Operation did not reach a terminal phase after unblocking")
+}
+
 func TestErrorCodeFor(t *testing.T) {
 	cases := []struct {
 		err  error
