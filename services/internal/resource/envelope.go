@@ -20,6 +20,15 @@ type Metadata struct {
 	// OrganizationID scopes the Resource to a tenant (D-003, D-016). For an
 	// Organization Resource itself, OrganizationID equals ResourceID (§2.1).
 	OrganizationID uuid.UUID
+	// ParentResourceID is the Resource's immediate containing parent (D-024)
+	// — e.g. an Environment's ParentResourceID is its Project's ResourceID.
+	// Defaults to OrganizationID for Resources with no finer-grained parent
+	// (CreateInput.ParentResourceID's zero value means exactly this — see
+	// its own doc comment). Narrower than Resource Graph traversal (D-018):
+	// a single containment reference for envelope-level concerns (Name
+	// uniqueness below, RBAC's scope-walk), not a general relationship
+	// model.
+	ParentResourceID uuid.UUID
 
 	// Name is unique within the Resource's immediate parent scope only — never
 	// an identifier (§2.1, §8).

@@ -78,6 +78,58 @@ func TestRepository_Create_NameConflict(t *testing.T) {
 	}
 }
 
+// TestRepository_Create_NameConflictScopedByParent is the regression test
+// for D-024 (migration 0005): two Resources with the same
+// (organizationId, kind, name) but different ParentResourceID must NOT
+// conflict — e.g. two Environments named "dev" in two different Projects
+// of the same Organization are legitimate. Same parent + same name must
+// still conflict, same as before D-024.
+func TestRepository_Create_NameConflictScopedByParent(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	orgID := uuid.New()
+	parentA, parentB := uuid.New(), uuid.New()
+
+	inA := testCreateInput(orgID, "dev")
+	inA.ParentResourceID = parentA
+	if _, err := repo.Create(ctx, inA); err != nil {
+		t.Fatalf("Create under parentA: %v", err)
+	}
+
+	// Different parent, same name: must succeed.
+	inB := testCreateInput(orgID, "dev")
+	inB.ParentResourceID = parentB
+	if _, err := repo.Create(ctx, inB); err != nil {
+		t.Fatalf("Create under parentB: got %v, want success (different parent scope)", err)
+	}
+
+	// Same parent, same name: must still conflict.
+	inADup := testCreateInput(orgID, "dev")
+	inADup.ParentResourceID = parentA
+	_, err := repo.Create(ctx, inADup)
+	if !errors.Is(err, resource.ErrNameConflict) {
+		t.Fatalf("Create under parentA again: got %v, want ErrNameConflict", err)
+	}
+}
+
+// TestRepository_Create_ParentResourceIDDefaultsToOrganizationID confirms
+// the zero-value backward-compatibility promise D-024 makes: every existing
+// caller that never sets ParentResourceID keeps today's effective
+// (organizationId, kind, name) scoping, unchanged.
+func TestRepository_Create_ParentResourceIDDefaultsToOrganizationID(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+	orgID := uuid.New()
+
+	created, err := repo.Create(ctx, testCreateInput(orgID, "no-parent-set"))
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if created.Metadata.ParentResourceID != orgID {
+		t.Fatalf("ParentResourceID = %s, want %s (default to OrganizationID)", created.Metadata.ParentResourceID, orgID)
+	}
+}
+
 func TestRepository_Update_VersionMatchIncrementsVersion(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()

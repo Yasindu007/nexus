@@ -68,6 +68,10 @@ func (r *Repository) Create(ctx context.Context, in resource.CreateInput) (resou
 	if in.ResourceID != nil {
 		id = *in.ResourceID
 	}
+	parentID := in.ParentResourceID
+	if parentID == uuid.Nil {
+		parentID = in.OrganizationID
+	}
 
 	labels, err := marshalMap(in.Labels)
 	if err != nil {
@@ -83,7 +87,7 @@ func (r *Repository) Create(ctx context.Context, in resource.CreateInput) (resou
 	}
 
 	row := r.db.QueryRow(ctx, insertResourceSQL,
-		id, string(in.Kind), in.OrganizationID, in.Name, labels, annotations,
+		id, string(in.Kind), in.OrganizationID, parentID, in.Name, labels, annotations,
 		string(in.ManagementMode), in.OwnerID, in.CreatedBy, in.CreatedBy, now, now,
 		rawOrEmptyObject(in.Spec), string(in.InitialStatus.Phase), string(in.InitialStatus.DriftStatus),
 		conditions, rawOrEmptyObject(in.InitialStatus.StatusExtra),

@@ -6,16 +6,16 @@ import (
 	"github.com/nexus-cloud-platform/nexus/internal/resource"
 )
 
-const resourceColumns = `resource_id, kind, organization_id, name, labels, annotations,
+const resourceColumns = `resource_id, kind, organization_id, parent_resource_id, name, labels, annotations,
 	management_mode, owner_id, created_by, updated_by, created_at, updated_at,
 	resource_version, spec, status_phase, status_drift, status_conditions, status_extra`
 
 const insertResourceSQL = `
 INSERT INTO resources (
-	resource_id, kind, organization_id, name, labels, annotations,
+	resource_id, kind, organization_id, parent_resource_id, name, labels, annotations,
 	management_mode, owner_id, created_by, updated_by, created_at, updated_at,
 	spec, status_phase, status_drift, status_conditions, status_extra
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 RETURNING ` + resourceColumns
 
 const getResourceSQL = `SELECT ` + resourceColumns + ` FROM resources WHERE resource_id = $1`
@@ -56,7 +56,7 @@ func scanResource(row scanner) (resource.Resource, error) {
 	var labelsRaw, annotationsRaw, specRaw, conditionsRaw, statusExtraRaw []byte
 
 	err := row.Scan(
-		&res.Metadata.ResourceID, &kindStr, &res.Metadata.OrganizationID, &res.Metadata.Name,
+		&res.Metadata.ResourceID, &kindStr, &res.Metadata.OrganizationID, &res.Metadata.ParentResourceID, &res.Metadata.Name,
 		&labelsRaw, &annotationsRaw, &mgmtStr, &res.Metadata.OwnerID,
 		&res.Metadata.CreatedBy, &res.Metadata.UpdatedBy, &res.Metadata.CreatedAt, &res.Metadata.UpdatedAt,
 		&res.Metadata.ResourceVersion, &specRaw, &phaseStr, &driftStr, &conditionsRaw, &statusExtraRaw,

@@ -64,7 +64,12 @@ func cloneMap(m map[string]string) map[string]string {
 	return out
 }
 
-func (r *Repository) nameConflict(organizationID uuid.UUID, kind resource.Kind, name string, excludeID uuid.UUID) bool {
+// nameConflict mirrors the real Postgres repository's unique index exactly:
+// (organizationId, kind, name, parentResourceId) among non-deleted rows
+// (D-024) — not just (organizationId, kind, name), so two same-named
+// Resources with different parents (e.g. two Environments named "dev" in
+// different Projects) are correctly not a conflict here either.
+func (r *Repository) nameConflict(organizationID uuid.UUID, kind resource.Kind, name string, parentResourceID, excludeID uuid.UUID) bool {
 	for id, existing := range r.items {
 		if id == excludeID {
 			continue
@@ -72,7 +77,8 @@ func (r *Repository) nameConflict(organizationID uuid.UUID, kind resource.Kind, 
 		if existing.Status.Phase == resource.PhaseDeleted {
 			continue
 		}
-		if existing.Metadata.OrganizationID == organizationID && existing.Metadata.Kind == kind && existing.Metadata.Name == name {
+		if existing.Metadata.OrganizationID == organizationID && existing.Metadata.Kind == kind &&
+			existing.Metadata.Name == name && existing.Metadata.ParentResourceID == parentResourceID {
 			return true
 		}
 	}
@@ -87,7 +93,12 @@ func (r *Repository) Create(ctx context.Context, in resource.CreateInput) (resou
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if r.nameConflict(in.OrganizationID, in.Kind, in.Name, uuid.Nil) {
+	parentID := in.ParentResourceID
+	if parentID == uuid.Nil {
+		parentID = in.OrganizationID
+	}
+
+	if r.nameConflict(in.OrganizationID, in.Kind, in.Name, parentID, uuid.Nil) {
 		return resource.Resource{}, resource.ErrNameConflict
 	}
 
@@ -105,19 +116,20 @@ func (r *Repository) Create(ctx context.Context, in resource.CreateInput) (resou
 	}
 	res := resource.Resource{
 		Metadata: resource.Metadata{
-			ResourceID:      id,
-			Kind:            in.Kind,
-			OrganizationID:  in.OrganizationID,
-			Name:            in.Name,
-			Labels:          cloneMap(in.Labels),
-			Annotations:     cloneMap(in.Annotations),
-			ManagementMode:  in.ManagementMode,
-			OwnerID:         in.OwnerID,
-			CreatedBy:       in.CreatedBy,
-			UpdatedBy:       in.CreatedBy,
-			CreatedAt:       now,
-			UpdatedAt:       now,
-			ResourceVersion: 1,
+			ResourceID:       id,
+			Kind:             in.Kind,
+			OrganizationID:   in.OrganizationID,
+			ParentResourceID: parentID,
+			Name:             in.Name,
+			Labels:           cloneMap(in.Labels),
+			Annotations:      cloneMap(in.Annotations),
+			ManagementMode:   in.ManagementMode,
+			OwnerID:          in.OwnerID,
+			CreatedBy:        in.CreatedBy,
+			UpdatedBy:        in.CreatedBy,
+			CreatedAt:        now,
+			UpdatedAt:        now,
+			ResourceVersion:  1,
 		},
 		Spec:   in.Spec,
 		Status: in.InitialStatus,
@@ -162,7 +174,7 @@ func (r *Repository) Update(ctx context.Context, in resource.UpdateInput) (resou
 		return r.disambiguateVersionConflict(in.ResourceID, in.ExpectedVersion)
 	}
 
-	if in.Name != nil && r.nameConflict(existing.Metadata.OrganizationID, existing.Metadata.Kind, *in.Name, in.ResourceID) {
+	if in.Name != nil && r.nameConflict(existing.Metadata.OrganizationID, existing.Metadata.Kind, *in.Name, existing.Metadata.ParentResourceID, in.ResourceID) {
 		return resource.Resource{}, resource.ErrNameConflict
 	}
 

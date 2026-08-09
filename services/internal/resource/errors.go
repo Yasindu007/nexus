@@ -17,10 +17,8 @@ var ErrNotFound = errors.New("resource: not found")
 var ErrInvalidInput = errors.New("resource: invalid input")
 
 // ErrNameConflict indicates another non-deleted Resource already has the same
-// (OrganizationID, Kind, Name). This is the coarsest safe default this
-// generic layer can enforce, since §2.1 has no generic parentId field finer
-// than OrganizationID — logged as a known gap in IMPLEMENTATION_NOTES.md
-// rather than resolved by inventing a field the binding spec doesn't have.
+// (OrganizationID, Kind, Name, ParentResourceID) — Name uniqueness scoped to
+// the Resource's immediate parent (§8), not just its Organization (D-024).
 var ErrNameConflict = errors.New("resource: name conflict")
 
 // ErrResourceIDConflict indicates a caller-supplied CreateInput.ResourceID

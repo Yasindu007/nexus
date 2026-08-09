@@ -25,11 +25,18 @@ type CreateInput struct {
 	// it must supply one instead. Every other kind should leave this nil.
 	ResourceID     *uuid.UUID
 	OrganizationID uuid.UUID
-	Name           string
-	Labels         map[string]string
-	Annotations    map[string]string
-	ManagementMode ManagementMode
-	OwnerID        uuid.UUID
+	// ParentResourceID sets Metadata.ParentResourceID (D-024) explicitly —
+	// uuid.Nil (the zero value, the default for every existing caller) means
+	// "no finer-grained parent than the Organization," and Create defaults
+	// it to OrganizationID. Only a caller that actually has a finer parent
+	// (e.g. resourcemanager.CreateEnvironment, scoped to its Project) needs
+	// to set this.
+	ParentResourceID uuid.UUID
+	Name             string
+	Labels           map[string]string
+	Annotations      map[string]string
+	ManagementMode   ManagementMode
+	OwnerID          uuid.UUID
 
 	// CreatedBy is the acting identity, recorded as both Metadata.CreatedBy and
 	// Metadata.UpdatedBy.
