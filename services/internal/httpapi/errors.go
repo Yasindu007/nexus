@@ -26,6 +26,15 @@ func mapError(err error) (status int, code string, details []errorDetail) {
 		return http.StatusBadRequest, "INVALID_INPUT", d
 	case errors.Is(err, dispatcher.ErrInvalidInput):
 		return http.StatusBadRequest, "INVALID_INPUT", nil
+	case errors.Is(err, resource.ErrInvalidInput):
+		// Distinct sentinel from dispatcher.ErrInvalidInput above (a
+		// business-rule validation failure from a synchronous Handler, not
+		// the schema-level check dispatcher.Invoke does before dispatch)
+		// but the same wire code — dispatcher.go's errorCodeFor already
+		// labels it INVALID_INPUT for the audit record; this case keeps
+		// the client-facing response in sync instead of falling through to
+		// 500 INTERNAL (code-review finding).
+		return http.StatusBadRequest, "INVALID_INPUT", nil
 	case errors.Is(err, identity.ErrUnauthenticated):
 		return http.StatusUnauthorized, "UNAUTHENTICATED", nil
 	case errors.Is(err, dispatcher.ErrPolicyDenied):
