@@ -24,8 +24,10 @@ import (
 	"github.com/nexus-cloud-platform/nexus/internal/operation"
 	outboxpg "github.com/nexus-cloud-platform/nexus/internal/outbox/postgres"
 	"github.com/nexus-cloud-platform/nexus/internal/policy"
+	"github.com/nexus-cloud-platform/nexus/internal/reconcile"
 	"github.com/nexus-cloud-platform/nexus/internal/resource/postgres"
 	"github.com/nexus-cloud-platform/nexus/internal/resourcemanager"
+	dbreconcile "github.com/nexus-cloud-platform/nexus/internal/resourcemanager/reconcile"
 	"github.com/nexus-cloud-platform/nexus/internal/vslice"
 )
 
@@ -102,6 +104,31 @@ func main() {
 	polEngine := policy.NewEngine(resources)
 	events := eventbuspg.New(pool)
 	disp := dispatcher.New(reg, polEngine, ops, auditLog, events, logger)
+
+	// The reconciliation loop and outbox relay are background processes,
+	// independent of the HTTP request/response cycle — bgCtx (not the
+	// request-scoped contexts httpServer hands its handlers) is what stops
+	// them once main returns. Step 5 registers exactly one Reconciler
+	// (stubDatabaseReconciler for Database); every other kind is simply
+	// never reconciled, matching reconcile.Registry's own documented
+	// "unregistered is fine" semantics.
+	reconcileRegistry := reconcile.NewRegistry()
+	reconcileRegistry.Register(resourcemanager.DatabaseKind, dbreconcile.NewStubDatabaseReconciler())
+	reconcileLoop := reconcile.NewLoop(resources, reconcileRegistry, logger)
+	relay := outboxpg.NewRelay(pool, events, logger)
+
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	defer bgCancel()
+	go func() {
+		if err := reconcileLoop.Run(bgCtx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("reconciliation loop exited", "error", err)
+		}
+	}()
+	go func() {
+		if err := relay.Run(bgCtx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("outbox relay exited", "error", err)
+		}
+	}()
 
 	server := httpapi.NewServer(disp, reg, ops, polEngine, resources, idResolver, idemStore, logger)
 
