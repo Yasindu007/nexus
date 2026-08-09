@@ -225,9 +225,11 @@ func (d *Dispatcher) runAsync(def action.Definition, inv action.Invocation, opID
 	defer func() {
 		if r := recover(); r != nil {
 			d.logger.Error("action handler panicked", "actionType", def.ActionType, "operationId", opID, "panic", r)
-			if _, err := d.ops.Fail(context.Background(), opID, opVersion, fmt.Errorf("handler panicked: %v", r)); err != nil {
-				d.logger.Error("failed to mark operation failed after panic", "operationId", opID, "error", err)
-			}
+			// context.Background(), not ctx below: by the time recover()
+			// runs, the deferred cancel() for ctx's timeout has already
+			// fired (defers unwind LIFO, and that defer was registered
+			// after this one).
+			d.failOperationAndPublish(context.Background(), opID, opVersion, fmt.Errorf("handler panicked: %v", r))
 		}
 	}()
 
@@ -250,13 +252,8 @@ func (d *Dispatcher) runAsync(def action.Definition, inv action.Invocation, opID
 
 	result, err := def.Handler(ctx, inv)
 
-	evt := eventbus.Event{Type: "OperationUpdated", OperationID: &opID, OccurredAt: time.Now().UTC()}
-
 	if err != nil {
-		if _, failErr := d.ops.Fail(ctx, opID, opVersion, err); failErr != nil {
-			d.logger.Error("failed to mark operation failed", "operationId", opID, "error", failErr)
-		}
-		_ = d.events.Publish(ctx, evt)
+		d.failOperationAndPublish(ctx, opID, opVersion, err)
 		return
 	}
 
@@ -266,8 +263,37 @@ func (d *Dispatcher) runAsync(def action.Definition, inv action.Invocation, opID
 	}
 	if _, err := d.ops.Complete(ctx, opID, opVersion, resultRaw); err != nil {
 		d.logger.Error("failed to mark operation succeeded", "operationId", opID, "error", err)
+	} else {
+		d.publishOperationUpdated(ctx, opID)
 	}
-	_ = d.events.Publish(ctx, evt)
+}
+
+// failOperationAndPublish marks opID Failed and, only if that persisted,
+// publishes OperationUpdated for it. Shared by runAsync's normal
+// Handler-error path and its panic-recovery path — a panicking Handler must
+// not silently skip event publication just because it took a different code
+// path to the same terminal outcome (code-review finding, Step 4).
+func (d *Dispatcher) failOperationAndPublish(ctx context.Context, opID uuid.UUID, opVersion int64, cause error) {
+	if _, err := d.ops.Fail(ctx, opID, opVersion, cause); err != nil {
+		d.logger.Error("failed to mark operation failed", "operationId", opID, "error", err)
+		return
+	}
+	// Only publish once the phase transition actually persisted — a
+	// subscriber must never see an event for a state change that never
+	// happened (code-review finding, Step 4).
+	d.publishOperationUpdated(ctx, opID)
+}
+
+// publishOperationUpdated publishes the one event type Step 2/4 emit today.
+// A Publish failure is logged, not returned — event propagation is
+// asynchronous and best-effort (eventbus.Publisher's own doc comment); the
+// Operation's own persisted state is already the durable source of truth
+// regardless of whether this publish succeeds.
+func (d *Dispatcher) publishOperationUpdated(ctx context.Context, opID uuid.UUID) {
+	evt := eventbus.Event{Type: "OperationUpdated", AggregateID: opID, OccurredAt: time.Now().UTC()}
+	if err := d.events.Publish(ctx, evt); err != nil {
+		d.logger.Error("failed to publish event", "operationId", opID, "eventType", evt.Type, "error", err)
+	}
 }
 
 func nonNilTargets(id uuid.UUID) []uuid.UUID {

@@ -2,9 +2,11 @@ package eventbus
 
 import "context"
 
-// NoopPublisher discards every event. It is Step 2's stand-in for the real
-// Event Bus (Step 4) — genuine call sites exist (Dispatcher, operation.Tracker)
-// so wiring is real, only the transport is fake.
+// NoopPublisher discards every event. It was Step 2's stand-in for the real
+// Event Bus (now eventbus/postgres, Step 4) and remains a valid choice for
+// any call site that legitimately wants a no-op — e.g. tests that only need
+// to satisfy dispatcher.New's signature without asserting on published
+// events.
 type NoopPublisher struct{}
 
 var _ Publisher = NoopPublisher{}
