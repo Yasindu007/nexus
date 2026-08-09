@@ -12,6 +12,7 @@ import (
 func RegisterAll(reg *action.Catalog, repo resource.Repository) error {
 	defs := []action.Definition{
 		deployApplicationDefinition(repo),
+		createDatabaseDefinition(repo),
 		createConfigurationPackDefinition(repo),
 		createSecretDefinition(repo),
 		getApplicationStatusDefinition(repo),

@@ -24,7 +24,7 @@ var resourceTypeKinds = map[string]resource.Kind{
 	"projects":            resourcemanager.ProjectKind,
 	"environments":        resourcemanager.EnvironmentKind,
 	"applications":        vslice.ApplicationKind,
-	"databases":           resourcemanager.DatabaseKind,
+	"databases":           vslice.DatabaseKind,
 	"configuration-packs": vslice.ConfigurationPackKind,
 	"secrets":             vslice.SecretKind,
 	"operations":          operation.Kind,

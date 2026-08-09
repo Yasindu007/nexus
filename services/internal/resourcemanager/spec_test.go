@@ -80,7 +80,7 @@ func TestEnvironmentSpecSchema_Validate(t *testing.T) {
 func TestDatabaseSpecSchema_Validate(t *testing.T) {
 	r := NewDefaultSpecRegistry(resourcetest.New())
 	ctx := context.Background()
-	current := resource.Resource{Metadata: resource.Metadata{Kind: DatabaseKind}}
+	current := resource.Resource{Metadata: resource.Metadata{Kind: resource.Kind("Database")}}
 
 	if err := r.Validate(ctx, current, []byte(`{"engine":"postgres"}`)); err != nil {
 		t.Errorf("valid engine: got %v, want nil", err)

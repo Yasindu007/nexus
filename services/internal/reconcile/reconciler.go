@@ -6,9 +6,12 @@
 // This package deliberately knows nothing about any specific kind
 // (Database, Application, ...) or Provider — it lives outside
 // internal/resourcemanager so Deployment Engine (Step 8) can implement
-// Reconciler for Application without importing Resource Manager's
-// action-handler code. internal/resourcemanager/reconcile holds Step 5's
-// one concrete Reconciler (stubDatabaseReconciler).
+// Reconciler for Application and Database without importing Resource
+// Manager's action-handler code. No concrete Reconciler is registered
+// anywhere yet as of Step 5: Database's Reconciler is explicitly owned by
+// Workloads/Deployment Engine (RESOURCE_MANAGER.md §9), not Resource
+// Manager, so cmd/controlplane/main.go wires an empty Registry into Loop
+// for now — a real mechanism with nothing plugged into it yet.
 package reconcile
 
 import (

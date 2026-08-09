@@ -1,4 +1,4 @@
-package resourcemanager
+package vslice
 
 import (
 	"context"
@@ -8,6 +8,9 @@ import (
 	"github.com/nexus-cloud-platform/nexus/internal/action"
 	"github.com/nexus-cloud-platform/nexus/internal/resource"
 )
+
+// DatabaseKind is the resource.Kind CreateDatabase creates.
+const DatabaseKind resource.Kind = "Database"
 
 type databaseSpec struct {
 	Engine string `json:"engine"`
@@ -29,11 +32,14 @@ func (in createDatabaseInput) Validate() error {
 }
 
 // CreateDatabase creates a Database Resource recording the desired engine —
-// no real provisioning happens yet (Infrastructure Provisioning's job,
-// still unbuilt). driftStatus starts unknown; the reconciliation loop
-// (reconcile package) is what eventually drives it to in-sync, via the
-// stubDatabaseReconciler registered for this kind in Step 5.
-func CreateDatabase(mgr *Manager) action.Handler {
+// no real provisioning happens (that's Infrastructure Provisioning /
+// Deployment Engine's job, see doc.go). RESOURCE_MANAGER.md §9 explicitly
+// assigns DatabaseReconciler to "Workloads and implemented by the
+// Deployment Engine domain service," not Resource Manager — Database stays
+// here in vslice's temporary scaffolding, alongside DeployApplication,
+// until that context exists, rather than living in internal/resourcemanager
+// (a code-review finding on the first attempt to move it there).
+func CreateDatabase(repo resource.Repository) action.Handler {
 	return func(ctx context.Context, inv action.Invocation) (action.HandlerResult, error) {
 		var in createDatabaseInput
 		if err := json.Unmarshal(inv.Input, &in); err != nil {
@@ -46,7 +52,7 @@ func CreateDatabase(mgr *Manager) action.Handler {
 		}
 
 		subject := inv.Caller.SubjectID()
-		created, err := mgr.CreateResource(ctx, resource.CreateInput{
+		created, err := repo.Create(ctx, resource.CreateInput{
 			Kind:           DatabaseKind,
 			OrganizationID: inv.OrganizationID,
 			Name:           in.Name,
@@ -55,7 +61,7 @@ func CreateDatabase(mgr *Manager) action.Handler {
 			CreatedBy:      subject,
 			Spec:           specRaw,
 			InitialStatus:  resource.Status{Phase: resource.PhaseActive, DriftStatus: resource.DriftStatusUnknown},
-		}, "DatabaseCreated")
+		})
 		if err != nil {
 			return action.HandlerResult{}, err
 		}
@@ -63,7 +69,7 @@ func CreateDatabase(mgr *Manager) action.Handler {
 	}
 }
 
-func createDatabaseDefinition(mgr *Manager) action.Definition {
+func createDatabaseDefinition(repo resource.Repository) action.Definition {
 	return action.Definition{
 		ActionType:  "CreateDatabase",
 		Version:     1,
@@ -71,6 +77,6 @@ func createDatabaseDefinition(mgr *Manager) action.Definition {
 		InputSchema: jsonValidator[createDatabaseInput]{},
 		RiskTier:    action.RiskTierLow,
 		AIPolicy:    action.AIPolicyAutoAllowed,
-		Handler:     CreateDatabase(mgr),
+		Handler:     CreateDatabase(repo),
 	}
 }

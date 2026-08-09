@@ -13,7 +13,7 @@ import (
 
 func TestNoProviderResolver_AlwaysFails(t *testing.T) {
 	r := NewNoProviderResolver()
-	_, err := r.Resolve(context.Background(), resource.Resource{Metadata: resource.Metadata{Kind: DatabaseKind}}, "some-ref")
+	_, err := r.Resolve(context.Background(), resource.Resource{Metadata: resource.Metadata{Kind: resource.Kind("Database")}}, "some-ref")
 	if !errors.Is(err, ErrNoProviderAvailable) {
 		t.Fatalf("Resolve: got %v, want ErrNoProviderAvailable", err)
 	}
@@ -25,7 +25,7 @@ func TestAdoptResource_NoProviderResolverFailsOperation(t *testing.T) {
 	orgID := uuid.New()
 
 	in := testCreateInput(orgID, "db-1")
-	in.Kind = DatabaseKind
+	in.Kind = resource.Kind("Database")
 	in.ManagementMode = resource.ManagementModeObservedOnly
 	created, err := mgr.CreateResource(ctx, in, "DatabaseCreated")
 	if err != nil {
@@ -96,7 +96,7 @@ func TestAdoptResource_SuccessPath(t *testing.T) {
 	orgID := uuid.New()
 
 	in := testCreateInput(orgID, "db-1")
-	in.Kind = DatabaseKind
+	in.Kind = resource.Kind("Database")
 	in.ManagementMode = resource.ManagementModeObservedOnly
 	created, err := mgr.CreateResource(ctx, in, "DatabaseCreated")
 	if err != nil {

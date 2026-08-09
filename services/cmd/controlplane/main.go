@@ -27,7 +27,6 @@ import (
 	"github.com/nexus-cloud-platform/nexus/internal/reconcile"
 	"github.com/nexus-cloud-platform/nexus/internal/resource/postgres"
 	"github.com/nexus-cloud-platform/nexus/internal/resourcemanager"
-	dbreconcile "github.com/nexus-cloud-platform/nexus/internal/resourcemanager/reconcile"
 	"github.com/nexus-cloud-platform/nexus/internal/vslice"
 )
 
@@ -108,12 +107,14 @@ func main() {
 	// The reconciliation loop and outbox relay are background processes,
 	// independent of the HTTP request/response cycle — bgCtx (not the
 	// request-scoped contexts httpServer hands its handlers) is what stops
-	// them once main returns. Step 5 registers exactly one Reconciler
-	// (stubDatabaseReconciler for Database); every other kind is simply
-	// never reconciled, matching reconcile.Registry's own documented
-	// "unregistered is fine" semantics.
+	// them once main returns. reconcileRegistry starts empty in Step 5: the
+	// only kind that would need one (Database) has its Reconciler owned by
+	// Workloads/Deployment Engine (RESOURCE_MANAGER.md §9, not built until
+	// Step 8), so no Reconciler is registered anywhere yet — matching
+	// reconcile.Registry's own documented "unregistered is fine" semantics.
+	// The Loop itself still runs (a real, tested mechanism), it just has
+	// nothing to do until a later step registers something.
 	reconcileRegistry := reconcile.NewRegistry()
-	reconcileRegistry.Register(resourcemanager.DatabaseKind, dbreconcile.NewStubDatabaseReconciler())
 	reconcileLoop := reconcile.NewLoop(resources, reconcileRegistry, logger)
 	relay := outboxpg.NewRelay(pool, events, logger)
 

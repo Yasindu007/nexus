@@ -7,12 +7,23 @@
 // real provisioning, or owning-service-specific validation beyond the
 // generic envelope's own rules.
 //
-// CreateOrganization, CreateProject, CreateEnvironment, and CreateDatabase
-// have already moved to internal/resourcemanager (Step 5, Resource
-// Manager) — the table below only covers what's still here.
+// CreateOrganization, CreateProject, and CreateEnvironment have already
+// moved to internal/resourcemanager (Step 5, Resource Manager) — the table
+// below only covers what's still here. CreateDatabase was briefly moved to
+// internal/resourcemanager too during Step 5, then moved back here: a
+// /code-review finding caught that RESOURCE_MANAGER.md never actually
+// claims Database — §2 lists only Organization/Team/Project/Environment as
+// Resource Manager's directly-owned aggregates, §5's action table has no
+// CreateDatabase row, and §9 explicitly assigns DatabaseReconciler to
+// "Workloads... implemented by the Deployment Engine domain service." So
+// CreateDatabase stays here, next to DeployApplication, until that context
+// exists.
 //
 //	action         superseded by
 //	DeployApplication        Deployment Engine (Step 8) + Kubernetes Provider (Step 9)
+//	CreateDatabase           Deployment Engine (Step 8) — RESOURCE_MANAGER.md
+//	                         §9 assigns DatabaseReconciler to the Workloads
+//	                         context, implemented there, not Resource Manager
 //	CreateConfigurationPack  Configuration & Secrets Service (Step 7)
 //	CreateSecret             Configuration & Secrets Service (Step 7) — not
 //	                         production-safe for real secret values; flagged

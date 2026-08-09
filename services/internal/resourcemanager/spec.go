@@ -122,12 +122,18 @@ func (databaseSpecSchema) Validate(_ context.Context, _ resource.Resource, raw j
 }
 
 // NewDefaultSpecRegistry returns a SpecRegistry with every kind Resource
-// Manager currently has a schema for (Environment, Database). Organization
-// and Project are deliberately unregistered — see SpecRegistry's own doc
-// comment. repo is used by environmentSpecSchema's existence/same-org check.
+// Manager currently has a schema for (Environment, Database). Database is
+// registered by its literal Kind string, not a resourcemanager.Kind
+// constant — Database isn't a kind this package owns (see kind.go's own
+// doc comment), but the generic UpdateResource primitive still applies to
+// it (RESOURCE_MANAGER.md §8: Resource Manager is the physical envelope
+// implementer for every kind regardless of logical ownership), so its Spec
+// still gets structural validation on that path. Organization and Project
+// are deliberately unregistered — see SpecRegistry's own doc comment. repo
+// is used by environmentSpecSchema's existence/same-org check.
 func NewDefaultSpecRegistry(repo resource.Repository) *SpecRegistry {
 	r := NewSpecRegistry()
 	r.Register(EnvironmentKind, environmentSpecSchema{repo: repo})
-	r.Register(DatabaseKind, databaseSpecSchema{})
+	r.Register(resource.Kind("Database"), databaseSpecSchema{})
 	return r
 }
