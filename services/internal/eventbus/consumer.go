@@ -12,9 +12,16 @@ type DeliveredEvent struct {
 
 // Consumer is the Event Bus's read side: a durable, ordered stream of
 // Events, independently resumable per named consumer group. No real
-// consumer exists yet — Resource Manager (Step 5) is the first real
-// implementer. This defines the shape a future service's reconciliation
-// loop polls against, not a running subscriber.
+// consumer exists yet. RESOURCE_MANAGER.md §6 is explicit that Resource
+// Manager (Step 5) consumes nothing from this bus — its reconciliation
+// loop's "observe current state" step watches Deployment/Capability
+// Providers directly, a technical polling/watch relationship against
+// infrastructure, not a domain-event subscription (a stale, pre-spec guess
+// from the day Step 4 shipped previously claimed otherwise here). Resource
+// Graph (Step 6) is expected to be the first real implementer, consuming
+// the <Kind>Created/Updated/Deleted/Archived stream Resource Manager
+// starts emitting. This defines the shape a future consumer polls against,
+// not a running subscriber.
 type Consumer interface {
 	// Fetch returns up to maxEvents undelivered Events for group, in
 	// ascending Sequence order. Returns an empty slice (not an error) when

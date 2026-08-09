@@ -227,6 +227,31 @@
   (horizontal scaling), at which point it's a straightforward addition to
   this same `Relay`, not a redesign.
 
+- **2026-08-09** — Step 5 (Resource Manager). `eventbus/consumer.go`'s
+  `Consumer` interface doc comment claimed "Resource Manager (Step 5) is
+  the first real implementer" of `Consumer` — a stale, pre-spec guess
+  written the day Step 4 (Event Bus) shipped, before
+  `RESOURCE_MANAGER.md` existed to check it against.
+  `RESOURCE_MANAGER.md` §6 is explicit: "Consumes: nothing from the
+  Integration Event bus... reconciliation's 'observe current state' step
+  watches Deployment/Capability Providers directly" — a technical
+  polling/watch relationship against infrastructure, not a domain-event
+  subscription. Resource Manager (Step 5, just implemented) in fact never
+  imports `internal/eventbus` at all — its reconciliation loop
+  (`internal/reconcile.Loop`) polls `resource.Repository` directly,
+  matching the spec. Fixed in the same pass: the doc comment now names
+  Resource Graph (Step 6) as the expected first real implementer, since
+  that's what needs the `<Kind>Created/Updated/Deleted/Archived` stream
+  Resource Manager now emits via its outbox. Two older open observations
+  above (the 2026-07-19/2026-08-09 Step 2 and Step 4 entries about
+  `Consumer`'s gap-tracking robustness) still reference the old "Resource
+  Manager is the first consumer" assumption in their own text — left
+  as-is per this skill's own rule against editing past entries; a future
+  triage pass should reconcile the cross-reference. Initial category
+  guess: Bug, fixed (a doc-comment-only correction, no behavior change —
+  `eventbus.Consumer` itself was never actually implemented anywhere yet,
+  so nothing depended on the stale claim).
+
 ---
 
 ## Resolved
